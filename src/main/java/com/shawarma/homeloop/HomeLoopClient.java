@@ -17,16 +17,23 @@ import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 public final class HomeLoopClient implements ClientModInitializer {
-    private static final long CLICK_INTERVAL_MS = 6_000L;
+    private static final long HOME_REPEAT_DELAY_MS = 6_000L;
     private static final long MENU_WAIT_WARNING_MS = 15_000L;
     private static final String HOME_COMMAND = "home";
 
+    private enum CycleState {
+        IDLE,
+        WAITING_FOR_MENU,
+        CLOSE_MENU,
+        WAITING_BEFORE_HOME
+    }
+
     private static KeyBinding toggleKey;
     private static boolean enabled;
-    private static long nextClickAt;
-    private static long startedAt;
-    private static boolean menuDetected;
-    private static boolean waitWarningShown;
+    private static CycleState state = CycleState.IDLE;
+    private static long stateDeadline;
+    private static long waitingStartedAt;
+    private static boolean menuWarningShown;
     private static boolean bedWarningShown;
 
     @Override
@@ -61,76 +68,99 @@ public final class HomeLoopClient implements ClientModInitializer {
         enabled = !enabled;
 
         if (!enabled) {
-            message(client, "تم إيقاف التشغيل.");
+            state = CycleState.IDLE;
+            message(client, "تم إيقاف التكرار.");
             return;
         }
 
-        long now = System.currentTimeMillis();
-        startedAt = now;
-        nextClickAt = now;
-        menuDetected = false;
-        waitWarningShown = false;
+        menuWarningShown = false;
         bedWarningShown = false;
+        sendHome(client);
+    }
 
-        if (client.player.networkHandler != null) {
-            client.player.networkHandler.sendChatCommand(HOME_COMMAND);
-            message(client, "تم إرسال /home. في انتظار القائمة والسرير...");
-        } else {
+    private static void sendHome(MinecraftClient client) {
+        if (client.player == null || client.player.networkHandler == null) {
             enabled = false;
+            state = CycleState.IDLE;
             message(client, "تعذر إرسال /home: اتصال اللاعب غير جاهز.");
+            return;
         }
+
+        client.player.networkHandler.sendChatCommand(HOME_COMMAND);
+        state = CycleState.WAITING_FOR_MENU;
+        waitingStartedAt = System.currentTimeMillis();
+        menuWarningShown = false;
+        bedWarningShown = false;
+        message(client, "تم إرسال /home. في انتظار القائمة والسرير...");
     }
 
     private static void tickAutomation(MinecraftClient client) {
         if (client.player == null || client.world == null || client.interactionManager == null) {
             enabled = false;
+            state = CycleState.IDLE;
             return;
         }
 
         long now = System.currentTimeMillis();
 
+        switch (state) {
+            case WAITING_FOR_MENU -> waitForMenuAndClickBed(client, now);
+            case CLOSE_MENU -> closeMenu(client, now);
+            case WAITING_BEFORE_HOME -> {
+                if (now >= stateDeadline) {
+                    sendHome(client);
+                }
+            }
+            case IDLE -> {
+                // Nothing to do while the automation is stopped.
+            }
+        }
+    }
+
+    private static void waitForMenuAndClickBed(MinecraftClient client, long now) {
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
-            if (!menuDetected && !waitWarningShown && now - startedAt >= MENU_WAIT_WARNING_MS) {
-                waitWarningShown = true;
-                message(client, "أمر /home لم يفتح قائمة حتى الآن. تأكد أن الأمر يفتح قائمة على السيرفر.");
+            if (!menuWarningShown && now - waitingStartedAt >= MENU_WAIT_WARNING_MS) {
+                menuWarningShown = true;
+                message(client, "لسه القائمة مفتحتش. مستني ظهور قائمة /home...");
             }
             return;
         }
 
-        if (!menuDetected) {
-            menuDetected = true;
-            message(client, "تم فتح القائمة. جاري البحث عن سرير...");
-        }
-
-        if (now < nextClickAt) {
-            return;
-        }
-
-        var handler = client.player.currentScreenHandler;
-        Slot bedSlot = findBedSlot(handler.slots, true);
-
+        Slot bedSlot = findBedSlot(client.player.currentScreenHandler.slots, true);
         if (bedSlot == null) {
-            bedSlot = findBedSlot(handler.slots, false);
+            bedSlot = findBedSlot(client.player.currentScreenHandler.slots, false);
         }
 
         if (bedSlot == null) {
-            nextClickAt = now + CLICK_INTERVAL_MS;
             if (!bedWarningShown) {
                 bedWarningShown = true;
-                message(client, "القائمة مفتوحة لكن لم أجد أي سرير في خاناتها. سأواصل البحث كل 6 ثوانٍ.");
+                message(client, "القائمة اتفتحت لكن مفيش سرير ظاهر في خاناتها. هفضل أبحث...");
             }
             return;
         }
 
         bedWarningShown = false;
         client.interactionManager.clickSlot(
-                handler.syncId,
+                client.player.currentScreenHandler.syncId,
                 bedSlot.id,
                 0,
                 SlotActionType.PICKUP,
                 client.player
         );
-        nextClickAt = now + CLICK_INTERVAL_MS;
+
+        state = CycleState.CLOSE_MENU;
+        message(client, "تم الضغط على السرير. جاري إغلاق القائمة...");
+    }
+
+    private static void closeMenu(MinecraftClient client, long now) {
+        // The server may already have closed the menu as a result of the bed click.
+        if (client.currentScreen instanceof HandledScreen<?>) {
+            client.player.closeHandledScreen();
+        }
+
+        state = CycleState.WAITING_BEFORE_HOME;
+        stateDeadline = now + HOME_REPEAT_DELAY_MS;
+        message(client, "تم إغلاق القائمة. سأعيد /home بعد 6 ثوانٍ.");
     }
 
     private static Slot findBedSlot(java.util.List<Slot> slots, boolean redOnly) {
