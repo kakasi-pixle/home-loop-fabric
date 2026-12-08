@@ -3,7 +3,7 @@
   "id": "homeloop",
   "version": "${version}",
   "name": "Home Loop",
-  "description": "A small client-side helper for single-player container item routines.",
+  "description": "Client-side helper for home menus in single-player and multiplayer.",
   "authors": ["Shawarma"],
   "environment": "client",
   "entrypoints": {
