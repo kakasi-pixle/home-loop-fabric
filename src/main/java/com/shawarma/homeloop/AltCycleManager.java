@@ -129,6 +129,7 @@ public final class AltCycleManager {
     private boolean emeraldClickReady;
     private boolean menuContentsSeen;
     private boolean menuSlotClicked;
+    private boolean entryDetected;
     private boolean teleportDetected;
     private boolean tpaSent;
 
@@ -639,6 +640,7 @@ public final class AltCycleManager {
         emeraldClickReady = false;
         menuContentsSeen = false;
         menuSlotClicked = false;
+        entryDetected = false;
         teleportDetected = false;
         tpaSent = false;
     }
