@@ -1,0 +1,13 @@
+{
+  "name": "home-loop-headless-accounts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local headless Minecraft account manager for Home Loop",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "mineflayer": "4.39.0"
+  }
+}

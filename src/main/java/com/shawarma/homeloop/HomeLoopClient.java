@@ -2,6 +2,7 @@ package com.shawarma.homeloop;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -30,6 +31,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static KeyBinding toggleKey;
+    private static KeyBinding accountsKey;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
@@ -50,7 +52,21 @@ public final class HomeLoopClient implements ClientModInitializer {
                 category
         ));
 
+        accountsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.homeloop.accounts",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_O,
+                category
+        ));
+
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> HeadlessBotManager.shutdown());
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (accountsKey.wasPressed()) {
+                if (client.currentScreen == null) {
+                    client.setScreen(new AccountManagerScreen());
+                }
+            }
             while (toggleKey.wasPressed()) {
                 toggleAutomation(client);
             }
