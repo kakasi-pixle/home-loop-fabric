@@ -71,6 +71,7 @@ public final class AltCycleManager {
     private static final long MENU_OPEN_TIMEOUT_MS = 20_000L;
     private static final long ENTRY_TIMEOUT_MS = 30_000L;
     private static final long TPA_DELAY_MS = 20_000L;
+    private static final long TPA_FLUSH_DELAY_MS = 3_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
     private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
@@ -299,18 +300,14 @@ public final class AltCycleManager {
         }
 
         if (packet instanceof ClientboundRespawnPacket) {
-            if (stage == Stage.WAITING_ENTRY) {
-                teleportDetected = true;
-                trace("Server sent a respawn/world-change packet after slot 39 was clicked.");
+            if (stage == Stage.WAITING_TPA) {
                 markEntered("respawn packet");
             }
             return;
         }
 
         if (packet instanceof ClientboundPlayerPositionPacket) {
-            if (stage == Stage.WAITING_ENTRY) {
-                teleportDetected = true;
-                trace("Server sent a player-position packet after slot 39 was clicked.");
+            if (stage == Stage.WAITING_TPA) {
                 markEntered("player-position packet");
             }
         }
@@ -401,7 +398,7 @@ public final class AltCycleManager {
             }
         }
 
-        if (stage == Stage.WAITING_ENTRY && isEntryMessage(lowerMessage)) {
+        if (stage == Stage.WAITING_TPA && isEntryMessage(lowerMessage)) {
             markEntered("server chat message: " + message);
         }
     }
@@ -455,39 +452,65 @@ public final class AltCycleManager {
                 Map.of()
         ));
 
-        stage = Stage.WAITING_ENTRY;
-        String message = "Clicked fixed selector slot 39. Waiting for the server to confirm entry.";
+        stage = Stage.WAITING_TPA;
+        String message = "Clicked fixed selector slot 39. /tpa mr_nelo will be sent in 20 seconds.";
         status.accept(message);
         trace(message);
-        timeoutAfter(ENTRY_TIMEOUT_MS, Stage.WAITING_ENTRY,
-                () -> fail("The Emerald slot 39 was clicked, but no teleport/entry confirmation arrived within 30 seconds."));
+
+        // Do not wait for a specific respawn/position packet. Some server
+        // selectors move a player without producing the packet pattern used
+        // by the original entry detector.
+        ClientSession selectedSession = session;
+        scheduler.schedule(() -> sendTpa(selectedSession), TPA_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
     private void markEntered(String detectedBy) {
-        if (!running || session == null || stage != Stage.WAITING_ENTRY || !menuSlotClicked || tpaSent) {
+        if (!running || session == null || stage != Stage.WAITING_TPA || !menuSlotClicked) {
             return;
         }
 
-        teleportDetected = true;
-        stage = Stage.WAITING_TPA;
-        cancelStageTimeout();
-        String message = "Entry detected (" + detectedBy + "). Waiting 20 seconds before /tpa mr_nelo.";
-        status.accept(message);
-        trace(message);
+        if (!teleportDetected) {
+            teleportDetected = true;
+            String message = "Destination activity detected (" + detectedBy + ").";
+            status.accept(message);
+            trace(message);
+        }
+    }
 
-        scheduler.schedule(() -> {
-            if (!running || session == null || stage != Stage.WAITING_TPA || tpaSent) {
-                return;
-            }
+    private void sendTpa(ClientSession selectedSession) {
+        if (!running || session != selectedSession || stage != Stage.WAITING_TPA || tpaSent) {
+            trace("TPA send cancelled: session or stage changed before the 20-second timer finished.");
+            return;
+        }
 
-            session.send(new ServerboundChatCommandPacket(TPA_COMMAND));
+        if (!selectedSession.isConnected()) {
+            fail("Connection closed before /tpa mr_nelo could be sent.");
+            return;
+        }
+
+        try {
+            // Minecraft's command packet takes the command without the leading slash.
+            trace("Sending command packet now: /" + TPA_COMMAND);
+            selectedSession.send(new ServerboundChatCommandPacket(TPA_COMMAND));
             tpaSent = true;
-            String sent = "Sent /tpa mr_nelo from " + currentUsername + ".";
+
+            String sent = "Sent /tpa mr_nelo from " + currentUsername + ". Keeping connection open for 3 seconds.";
             status.accept(sent);
             trace(sent);
-            completedInBatch++;
-            continueWithNext(ACCOUNT_SWITCH_DELAY_MS, completedInBatch >= 5);
-        }, TPA_DELAY_MS, TimeUnit.MILLISECONDS);
+
+            // Keep the socket alive long enough to flush the command and receive the server response.
+            scheduler.schedule(() -> {
+                if (!running || session != selectedSession) {
+                    return;
+                }
+
+                completedInBatch++;
+                trace("TPA response grace period finished. Switching to the next account.");
+                continueWithNext(ACCOUNT_SWITCH_DELAY_MS, completedInBatch >= 5);
+            }, TPA_FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException exception) {
+            fail("Could not send /tpa mr_nelo: " + safeMessage(exception));
+        }
     }
 
     private void handleResourcePack(Session source, ClientboundResourcePackPushPacket packet) {
