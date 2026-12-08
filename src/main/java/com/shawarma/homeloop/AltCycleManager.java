@@ -73,7 +73,6 @@ public final class AltCycleManager {
     private static final long AFTER_COMPASS_DELAY_MS = 5_000L;
     private static final long MENU_OPEN_TIMEOUT_MS = 20_000L;
     private static final long ENTRY_TIMEOUT_MS = 30_000L;
-    private static final long TPA_DELAY_MS = 20_000L;
     private static final long TPA_FLUSH_DELAY_MS = 15_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
@@ -305,14 +304,14 @@ public final class AltCycleManager {
 
         if (packet instanceof ClientboundRespawnPacket) {
             if (stage == Stage.WAITING_TPA) {
-                markEntered("respawn packet");
+                trace("Respawn packet received after selector click; waiting for destination confirmation.");
             }
             return;
         }
 
         if (packet instanceof ClientboundPlayerPositionPacket) {
             if (stage == Stage.WAITING_TPA) {
-                markEntered("player-position packet");
+                trace("Position update received; treating it as queue/synchronization only, not final destination entry.");
             }
         }
     }
@@ -467,28 +466,24 @@ public final class AltCycleManager {
         ));
 
         stage = Stage.WAITING_TPA;
-        String message = "Clicked fixed selector slot 39. /tpa mr_nelo will be sent in 20 seconds.";
+        String message = "Clicked fixed selector slot 39. Waiting for the destination spawn/welcome signal or resource-pack completion before sending /tpa mr_nelo.";
         status.accept(message);
         trace(message);
-
-        // Do not wait for a specific respawn/position packet. Some server
-        // selectors move a player without producing the packet pattern used
-        // by the original entry detector.
-        ClientSession selectedSession = session;
-        scheduler.schedule(() -> sendTpa(selectedSession), TPA_DELAY_MS, TimeUnit.MILLISECONDS);
+        timeoutAfter(ENTRY_TIMEOUT_MS, Stage.WAITING_TPA,
+                () -> fail("Selector slot 39 was clicked, but no destination-entry signal arrived. No TPA command was sent."));
     }
 
     private void markEntered(String detectedBy) {
-        if (!running || session == null || stage != Stage.WAITING_TPA || !menuSlotClicked) {
+        if (!running || session == null || stage != Stage.WAITING_TPA || !menuSlotClicked || tpaSent) {
             return;
         }
 
-        if (!teleportDetected) {
-            teleportDetected = true;
-            String message = "Destination activity detected (" + detectedBy + ").";
-            status.accept(message);
-            trace(message);
-        }
+        teleportDetected = true;
+        cancelStageTimeout();
+        String message = "Destination entry confirmed (" + detectedBy + "). Sending /tpa mr_nelo now.";
+        status.accept(message);
+        trace(message);
+        sendTpa(session);
     }
 
     private void sendTpa(ClientSession selectedSession) {
@@ -595,6 +590,9 @@ public final class AltCycleManager {
                         source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.DOWNLOADED));
                         source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.SUCCESSFULLY_LOADED));
                         trace("Resource pack downloaded and acknowledged (" + downloadedBytes + " bytes).");
+                        if (stage == Stage.WAITING_TPA && menuSlotClicked && !tpaSent) {
+                            markEntered("resource pack finished loading");
+                        }
                     }
                 });
             } catch (Exception exception) {
@@ -821,9 +819,12 @@ public final class AltCycleManager {
                 || message.contains("cooldown");
     }
 
-    private static boolean isEntryMessage(String message) {
-        return message.contains("teleported")
+    private boolean isEntryMessage(String message) {
+        String username = currentUsername == null ? "" : currentUsername.toLowerCase(Locale.ROOT);
+        return message.contains("teleported you to")
                 || message.contains("you have been teleported")
+                || message.contains("welcome " + username + " to ")
+                || message.contains(username + " joined the game")
                 || message.contains("sending you to")
                 || message.contains("transferred you")
                 || message.contains("transfer complete")

@@ -1,17 +1,19 @@
 # Home Loop + Alt Manager (Fabric 1.21.11)
 
-## Alt Manager diagnostic build 1.1.4
+## Alt Manager diagnostic build 1.1.5
 - Starts one test connection only, then stops after the single TPA attempt.
-- After the destination-entry signal, waits the configured 20-second TPA delay and sends exactly one command.
-- The displayed command is `/tpa mr_nelo`. For Minecraft 1.21.11, the protocol packet's command field must omit the slash, so the network payload is `tpa mr_nelo`.
-- Keeps that test connection open for 15 seconds after queueing the command.
-- Server system-chat messages are converted to readable plain text and saved in `config/homeloop-alt-debug.log`.
-- The log records the exact outgoing command, its protocol payload, and all server messages received during the 15-second response window.
-- This is a one-account diagnostic run; it does not launch another account automatically afterward.
+- After selecting fixed selector slot 39, it waits for a destination-entry signal: a server teleport/welcome message or successful resource-pack download and acknowledgement.
+- A generic player-position packet alone is not treated as final entry because it may occur while the server is still queueing the player.
+- When entry is confirmed, the manager immediately queues `/tpa mr_nelo`.
+- The displayed command includes `/`; the Minecraft 1.21.11 `chat_command` packet payload correctly omits it and contains `tpa mr_nelo`.
+- Keeps the test account connected for 15 seconds after queueing the command.
+- Server messages are converted to readable plain text and saved in `config/homeloop-alt-debug.log`.
+- The log records the outgoing command, its protocol payload, and all server messages received during the response window.
+- If no entry signal arrives within 30 seconds after clicking slot 39, the test stops without sending TPA.
 
 ## F8 controls
 - First press: start the single-account diagnostic.
-- Second press: enable live diagnostics in the game chat and console.
+- Second press: enable live diagnostics in game chat and the Java console.
 - Third press: stop the test immediately.
 
 ## Build
