@@ -3,6 +3,7 @@ package com.shawarma.homeloop;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.option.KeyBinding;
@@ -30,6 +31,8 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static KeyBinding toggleKey;
+    private static KeyBinding altToggleKey;
+    private static AltCycleManager altManager;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
@@ -50,15 +53,61 @@ public final class HomeLoopClient implements ClientModInitializer {
                 category
         ));
 
+        altToggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.homeloop.alt_toggle",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_F8,
+                category
+        ));
+
+        altManager = new AltCycleManager(
+                FabricLoader.getInstance().getConfigDir(),
+                status -> MinecraftClient.getInstance().execute(() -> {
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    if (client.player != null) {
+                        client.player.sendMessage(Text.literal("[Alt Manager] " + status), false);
+                    }
+                })
+        );
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.wasPressed()) {
                 toggleAutomation(client);
+            }
+
+            while (altToggleKey.wasPressed()) {
+                toggleAltAutomation(client);
             }
 
             if (enabled) {
                 tickAutomation(client);
             }
         });
+    }
+
+    private static void toggleAltAutomation(MinecraftClient client) {
+        if (altManager == null) {
+            return;
+        }
+
+        if (altManager.isRunning()) {
+            altManager.stop();
+            return;
+        }
+
+        if (client.player == null || client.world == null) {
+            message(client, "Join your server before starting Alt Manager.");
+            return;
+        }
+
+        var server = client.getCurrentServerEntry();
+        if (server == null || server.address == null || server.address.isBlank()) {
+            message(client, "Could not read the current server address.");
+            return;
+        }
+
+        altManager.start(server.address);
+        message(client, "Alt Manager starting. Press F8 again to stop.");
     }
 
     private static void toggleAutomation(MinecraftClient client) {
@@ -178,7 +227,6 @@ public final class HomeLoopClient implements ClientModInitializer {
             return;
         }
 
-        // The server may already have closed the menu as a result of the bed click.
         if (client.currentScreen instanceof HandledScreen<?>) {
             client.player.closeHandledScreen();
         }
