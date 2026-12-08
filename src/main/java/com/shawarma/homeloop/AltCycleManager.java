@@ -17,7 +17,9 @@ import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
@@ -136,6 +138,8 @@ public final class AltCycleManager {
     private boolean teleportDetected;
     private boolean tpaSent;
     private boolean tpaResponseSeen;
+    private boolean destinationRespawnSeen;
+    private boolean destinationPositionSeen;
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
@@ -269,6 +273,16 @@ public final class AltCycleManager {
             return;
         }
 
+        if (packet instanceof ClientboundDisguisedChatPacket chatPacket) {
+            handleChat(chatPacket);
+            return;
+        }
+
+        if (packet instanceof ClientboundPlayerChatPacket chatPacket) {
+            handleChat(chatPacket);
+            return;
+        }
+
         if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
             if (stage == Stage.WAITING_MENU) {
                 currentMenuId = openScreenPacket.getContainerId();
@@ -303,15 +317,23 @@ public final class AltCycleManager {
         }
 
         if (packet instanceof ClientboundRespawnPacket) {
-            if (stage == Stage.WAITING_TPA) {
-                trace("Respawn packet received after selector click; waiting for destination confirmation.");
+            if (stage == Stage.WAITING_TPA && menuSlotClicked) {
+                destinationRespawnSeen = true;
+                trace("Respawn packet received after selector click.");
+                if (destinationPositionSeen) {
+                    markEntered("destination respawn and position packets");
+                }
             }
             return;
         }
 
         if (packet instanceof ClientboundPlayerPositionPacket) {
-            if (stage == Stage.WAITING_TPA) {
-                trace("Position update received; treating it as queue/synchronization only, not final destination entry.");
+            if (stage == Stage.WAITING_TPA && menuSlotClicked) {
+                destinationPositionSeen = true;
+                trace("Player position update received after selector click.");
+                if (destinationRespawnSeen) {
+                    markEntered("destination respawn and position packets");
+                }
             }
         }
     }
@@ -381,7 +403,22 @@ public final class AltCycleManager {
     }
 
     private void handleChat(ClientboundSystemChatPacket packet) {
-        String message = PLAIN_TEXT.serialize(packet.getContent()).trim();
+        handleServerMessage(PLAIN_TEXT.serialize(packet.getContent()));
+    }
+
+    private void handleChat(ClientboundDisguisedChatPacket packet) {
+        handleServerMessage(PLAIN_TEXT.serialize(packet.getMessage()));
+    }
+
+    private void handleChat(ClientboundPlayerChatPacket packet) {
+        String message = packet.getUnsignedContent() == null
+                ? packet.getContent()
+                : PLAIN_TEXT.serialize(packet.getUnsignedContent());
+        handleServerMessage(message);
+    }
+
+    private void handleServerMessage(String rawMessage) {
+        String message = rawMessage == null ? "" : rawMessage.trim();
         if (message.isEmpty()) {
             return;
         }
@@ -591,7 +628,7 @@ public final class AltCycleManager {
                         source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.SUCCESSFULLY_LOADED));
                         trace("Resource pack downloaded and acknowledged (" + downloadedBytes + " bytes).");
                         if (stage == Stage.WAITING_TPA && menuSlotClicked && !tpaSent) {
-                            markEntered("resource pack finished loading");
+                            trace("Resource pack is loaded; waiting for the actual spawn confirmation before sending /tpa.");
                         }
                     }
                 });
@@ -689,6 +726,8 @@ public final class AltCycleManager {
         teleportDetected = false;
         tpaSent = false;
         tpaResponseSeen = false;
+        destinationRespawnSeen = false;
+        destinationPositionSeen = false;
     }
 
     private void timeoutAfter(long delayMs, Stage expectedStage, Runnable action) {
@@ -821,7 +860,10 @@ public final class AltCycleManager {
 
     private boolean isEntryMessage(String message) {
         String username = currentUsername == null ? "" : currentUsername.toLowerCase(Locale.ROOT);
-        return message.contains("teleported you to")
+        return message.startsWith("spawned")
+                || message.contains("you spawned")
+                || message.contains("spawned at")
+                || message.contains("teleported you to")
                 || message.contains("you have been teleported")
                 || message.contains("welcome " + username + " to ")
                 || message.contains(username + " joined the game")
