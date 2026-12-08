@@ -10,9 +10,12 @@ import org.geysermc.mcprotocollib.network.factory.ClientNetworkSessionFactory;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.MinecraftConstants;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
+import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
@@ -26,16 +29,26 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.Serv
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemPacket;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -52,18 +65,23 @@ public final class AltCycleManager {
     private static final int EMERALD_MENU_SLOT = 39;
     private static final int FIRST_HOTBAR_SLOT = 0;
 
-    private static final long REGISTER_DELAY_MS = 1_200L;
-    private static final long USE_FIRST_SLOT_DELAY_MS = 1_000L;
-    private static final long MENU_TIMEOUT_MS = 20_000L;
-    private static final long ENTRY_TIMEOUT_MS = 18_000L;
+    private static final long REGISTER_DELAY_MS = 1_000L;
+    private static final long AFTER_REGISTER_DELAY_MS = 7_000L;
+    private static final long AFTER_COMPASS_DELAY_MS = 5_000L;
+    private static final long MENU_OPEN_TIMEOUT_MS = 20_000L;
+    private static final long ENTRY_TIMEOUT_MS = 30_000L;
+    private static final long TPA_DELAY_MS = 20_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
+    private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
 
     private enum Stage {
         IDLE,
         CONNECTING,
         WAITING_REGISTER,
+        WAITING_COMPASS,
         WAITING_MENU,
+        WAITING_EMERALD_DELAY,
         WAITING_ENTRY,
         WAITING_TPA
     }
@@ -73,12 +91,24 @@ public final class AltCycleManager {
         thread.setDaemon(true);
         return thread;
     });
+    private final ExecutorService resourcePackExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "HomeLoop-ResourcePack");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
+
     private final Consumer<String> status;
     private final SecureRandom random = new SecureRandom();
     private final Set<String> usedNames = new HashSet<>();
     private final Path namesFile;
+    private final Path debugFile;
 
     private volatile boolean running;
+    private volatile boolean verboseDebug;
     private ClientSession session;
     private ScheduledFuture<?> stageTimeout;
     private Stage stage = Stage.IDLE;
@@ -90,17 +120,21 @@ public final class AltCycleManager {
     private int completedInBatch;
     private int currentMenuId = -1;
     private int currentMenuStateId;
+    private int currentMenuSlotCount;
     private int sequence;
 
     private boolean loginSeen;
     private boolean itemUsed;
+    private boolean menuOpened;
+    private boolean menuContentsSeen;
     private boolean menuSlotClicked;
-    private boolean entryDetected;
+    private boolean teleportDetected;
     private boolean tpaSent;
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
         this.namesFile = configDirectory.resolve("homeloop-alt-used-names.txt");
+        this.debugFile = configDirectory.resolve("homeloop-alt-debug.log");
         loadUsedNames();
     }
 
@@ -108,9 +142,25 @@ public final class AltCycleManager {
         return running;
     }
 
-    public void start(String serverAddress) {
+    public void setVerboseDebug(boolean enabled) {
         scheduler.execute(() -> {
-            if (running) {
+            verboseDebug = enabled;
+            String message = enabled
+                    ? "Live diagnostics enabled. Incoming server messages and packet events will be shown."
+                    : "Live diagnostics disabled.";
+            status.accept(message);
+            trace(message);
+        });
+    }
+
+    public void start(String serverAddress) {
+        if (running) {
+            return;
+        }
+
+        running = true;
+        scheduler.execute(() -> {
+            if (!running) {
                 return;
             }
 
@@ -119,28 +169,31 @@ public final class AltCycleManager {
                 host = address.getHostString();
                 port = address.getPort();
             } catch (RuntimeException exception) {
+                running = false;
                 status.accept("Invalid server address: " + serverAddress);
+                trace("START FAILED: " + safeMessage(exception));
                 return;
             }
 
-            running = true;
             completedInBatch = 0;
             status.accept("Alt cycle started for " + host + ":" + port + ".");
+            trace("Alt cycle started for " + host + ":" + port + ".");
             connectNext();
         });
     }
 
     public void stop() {
-        scheduler.execute(() -> {
-            if (!running) {
-                return;
-            }
+        if (!running) {
+            return;
+        }
 
-            running = false;
+        running = false;
+        scheduler.execute(() -> {
             cancelStageTimeout();
             disconnectCurrent("Alt cycle stopped.");
             stage = Stage.IDLE;
             status.accept("Alt cycle stopped.");
+            trace("Alt cycle stopped by user.");
         });
     }
 
@@ -152,7 +205,9 @@ public final class AltCycleManager {
         resetAccountState();
         currentUsername = generateUniqueUsername();
         stage = Stage.CONNECTING;
-        status.accept("Account " + (completedInBatch + 1) + "/5: connecting as " + currentUsername + ".");
+        String accountMessage = "Account " + (completedInBatch + 1) + "/5: connecting as " + currentUsername + ".";
+        status.accept(accountMessage);
+        trace(accountMessage);
 
         try {
             MinecraftProtocol protocol = new MinecraftProtocol(currentUsername);
@@ -169,7 +224,7 @@ public final class AltCycleManager {
                 public void packetReceived(Session source, Packet packet) {
                     scheduler.execute(() -> {
                         if (running && session == source) {
-                            handlePacket(packet);
+                            handlePacket(source, packet);
                         }
                     });
                 }
@@ -178,21 +233,26 @@ public final class AltCycleManager {
                 public void disconnected(DisconnectedEvent event) {
                     scheduler.execute(() -> {
                         if (running && session == nextSession) {
-                            fail("Disconnected before finishing " + currentUsername + ".");
+                            fail("Disconnected before the account finished. Server reason: " + event.getReason());
                         }
                     });
                 }
             });
 
             timeoutAfter(30_000L, Stage.CONNECTING,
-                    () -> fail("Connection timed out. Check that the server is reachable and accepts offline-mode clients."));
+                    () -> fail("Connection timed out. The server may reject offline-mode accounts or be unreachable."));
             nextSession.connect();
         } catch (Exception exception) {
             fail("Could not connect: " + safeMessage(exception));
         }
     }
 
-    private void handlePacket(Packet packet) {
+    private void handlePacket(Session source, Packet packet) {
+        if (packet instanceof ClientboundResourcePackPushPacket packPacket) {
+            handleResourcePack(source, packPacket);
+            return;
+        }
+
         if (packet instanceof ClientboundLoginPacket) {
             handleLogin();
             return;
@@ -207,7 +267,23 @@ public final class AltCycleManager {
             if (stage == Stage.WAITING_MENU) {
                 currentMenuId = openScreenPacket.getContainerId();
                 currentMenuStateId = 0;
-                status.accept("Selector opened. Waiting for its inventory slots.");
+                currentMenuSlotCount = 0;
+                menuOpened = true;
+                menuContentsSeen = false;
+                stage = Stage.WAITING_EMERALD_DELAY;
+
+                String message = "Selector menu opened (container " + currentMenuId + "). Waiting 5 seconds before clicking slot 39.";
+                status.accept(message);
+                trace(message);
+
+                timeoutAfter(12_000L, Stage.WAITING_EMERALD_DELAY,
+                        () -> fail("Selector opened, but its inventory contents were not received in time."));
+
+                scheduler.schedule(() -> {
+                    if (running && session == source && stage == Stage.WAITING_EMERALD_DELAY) {
+                        clickFixedEmeraldSlot();
+                    }
+                }, AFTER_COMPASS_DELAY_MS, TimeUnit.MILLISECONDS);
             }
             return;
         }
@@ -222,9 +298,20 @@ public final class AltCycleManager {
             return;
         }
 
-        if (packet instanceof ClientboundRespawnPacket || packet instanceof ClientboundPlayerPositionPacket) {
+        if (packet instanceof ClientboundRespawnPacket) {
             if (stage == Stage.WAITING_ENTRY) {
-                markEntered();
+                teleportDetected = true;
+                trace("Server sent a respawn/world-change packet after slot 39 was clicked.");
+                markEntered("respawn packet");
+            }
+            return;
+        }
+
+        if (packet instanceof ClientboundPlayerPositionPacket) {
+            if (stage == Stage.WAITING_ENTRY) {
+                teleportDetected = true;
+                trace("Server sent a player-position packet after slot 39 was clicked.");
+                markEntered("player-position packet");
             }
         }
     }
@@ -237,7 +324,9 @@ public final class AltCycleManager {
         loginSeen = true;
         cancelStageTimeout();
         stage = Stage.WAITING_REGISTER;
-        status.accept(currentUsername + " joined. Sending /reg kilo kilo.");
+        String message = currentUsername + " joined. Sending /reg kilo kilo.";
+        status.accept(message);
+        trace(message);
 
         scheduler.schedule(() -> {
             if (!running || session == null || stage != Stage.WAITING_REGISTER) {
@@ -245,75 +334,99 @@ public final class AltCycleManager {
             }
 
             session.send(new ServerboundChatCommandPacket(REGISTRATION_COMMAND));
-            stage = Stage.WAITING_MENU;
-            status.accept("Registration command sent. Selecting hotbar slot 1 and right-clicking it.");
+            stage = Stage.WAITING_COMPASS;
+            status.accept("Registration command sent. Waiting 7 seconds before using hotbar slot 1.");
+            trace("Sent /reg kilo kilo. Seven-second wait started.");
 
-            timeoutAfter(MENU_TIMEOUT_MS, Stage.WAITING_MENU,
-                    () -> fail("The selector menu did not open after using hotbar slot 1."));
+            timeoutAfter(25_000L, Stage.WAITING_COMPASS,
+                    () -> fail("Registration was sent, but the next step did not complete. Check the /reg command and server response."));
 
             scheduler.schedule(() -> {
-                if (!running || session == null || stage != Stage.WAITING_MENU || itemUsed) {
+                if (!running || session == null || stage != Stage.WAITING_COMPASS || itemUsed) {
                     return;
                 }
 
                 itemUsed = true;
                 session.send(new ServerboundSetCarriedItemPacket(FIRST_HOTBAR_SLOT));
+                trace("Selected hotbar slot 1 (protocol slot 0).");
+
                 scheduler.schedule(() -> {
-                    if (!running || session == null || stage != Stage.WAITING_MENU) {
+                    if (!running || session == null || stage != Stage.WAITING_COMPASS) {
                         return;
                     }
 
-                    // This packet is the main-hand use action (right-click).
+                    // ServerboundUseItemPacket performs the main-hand right-click/use action.
                     session.send(new ServerboundUseItemPacket(Hand.MAIN_HAND, sequence++, 0.0f, 0.0f));
-                    status.accept("Right-clicked the item in hotbar slot 1.");
+                    stage = Stage.WAITING_MENU;
+                    status.accept("Used the item in hotbar slot 1 with right-click. Waiting for the selector.");
+                    trace("Sent main-hand use packet for hotbar slot 1.");
+                    timeoutAfter(MENU_OPEN_TIMEOUT_MS, Stage.WAITING_MENU,
+                            () -> fail("Right-click was sent, but no selector menu opened. Check the first hotbar item and server menu."));
                 }, 350L, TimeUnit.MILLISECONDS);
-            }, USE_FIRST_SLOT_DELAY_MS, TimeUnit.MILLISECONDS);
+            }, AFTER_REGISTER_DELAY_MS, TimeUnit.MILLISECONDS);
         }, REGISTER_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
     private void handleChat(ClientboundSystemChatPacket packet) {
-        String message = packet.getContent().toString().toLowerCase(Locale.ROOT);
+        String message = packet.getContent().toString();
+        String lowerMessage = message.toLowerCase(Locale.ROOT);
+        trace("SERVER CHAT: " + message);
 
-        if ((stage == Stage.WAITING_REGISTER || stage == Stage.WAITING_MENU)
-                && isAlreadyRegistered(message)) {
-            status.accept(currentUsername + " is already registered. Skipping and generating a new username.");
+        if ((stage == Stage.WAITING_REGISTER || stage == Stage.WAITING_COMPASS)
+                && isAlreadyRegistered(lowerMessage)) {
+            String notice = currentUsername + " is already registered. Skipping and generating a new username.";
+            status.accept(notice);
+            trace(notice);
             continueWithNext(1_000L, false);
             return;
         }
 
-        if (stage == Stage.WAITING_ENTRY && isEntryMessage(message)) {
-            markEntered();
+        if (stage == Stage.WAITING_REGISTER || stage == Stage.WAITING_COMPASS) {
+            if (isRegistrationFailure(lowerMessage)) {
+                fail("Registration response indicates a problem: " + message);
+                return;
+            }
+        }
+
+        if (stage == Stage.WAITING_ENTRY && isEntryMessage(lowerMessage)) {
+            markEntered("server chat message: " + message);
         }
     }
 
     private void handleContainerContents(ClientboundContainerSetContentPacket packet) {
-        if (stage != Stage.WAITING_MENU || packet.getContainerId() != currentMenuId || menuSlotClicked) {
+        if (stage != Stage.WAITING_EMERALD_DELAY || packet.getContainerId() != currentMenuId) {
             return;
         }
 
         currentMenuStateId = packet.getStateId();
-        if (packet.getItems().length <= EMERALD_MENU_SLOT) {
-            fail("The selector inventory has fewer than 40 slots; fixed slot 39 is not available.");
-            return;
-        }
+        currentMenuSlotCount = packet.getItems().length;
+        menuContentsSeen = true;
+        trace("Selector inventory received: " + currentMenuSlotCount + " slots; state id " + currentMenuStateId + ".");
 
-        clickFixedEmeraldSlot();
+        if (currentMenuSlotCount <= EMERALD_MENU_SLOT) {
+            fail("Selector inventory has only " + currentMenuSlotCount + " slots. Fixed slot 39 does not exist.");
+        }
     }
 
     private void handleContainerSlot(ClientboundContainerSetSlotPacket packet) {
-        if (stage != Stage.WAITING_MENU
-                || packet.getContainerId() != currentMenuId
-                || packet.getSlot() != EMERALD_MENU_SLOT
-                || menuSlotClicked) {
-            return;
+        if (stage == Stage.WAITING_EMERALD_DELAY && packet.getContainerId() == currentMenuId) {
+            currentMenuStateId = packet.getStateId();
+            trace("Selector slot update received for slot " + packet.getSlot() + ", state id " + currentMenuStateId + ".");
         }
-
-        currentMenuStateId = packet.getStateId();
-        clickFixedEmeraldSlot();
     }
 
     private void clickFixedEmeraldSlot() {
         if (!running || session == null || menuSlotClicked || currentMenuId < 0) {
+            return;
+        }
+
+        if (!menuContentsSeen) {
+            fail("The selector opened, but no full inventory packet arrived during the 5-second wait. Slot 39 was not clicked.");
+            return;
+        }
+
+        if (currentMenuSlotCount <= EMERALD_MENU_SLOT) {
+            fail("The selector does not contain slot 39. Received " + currentMenuSlotCount + " slots.");
             return;
         }
 
@@ -329,19 +442,24 @@ public final class AltCycleManager {
         ));
 
         stage = Stage.WAITING_ENTRY;
-        status.accept("Clicked fixed selector slot 39 (row 5, column 4). Waiting for entry.");
-        timeoutAfter(ENTRY_TIMEOUT_MS, Stage.WAITING_ENTRY, this::markEntered);
+        String message = "Clicked fixed selector slot 39. Waiting for the server to confirm entry.";
+        status.accept(message);
+        trace(message);
+        timeoutAfter(ENTRY_TIMEOUT_MS, Stage.WAITING_ENTRY,
+                () -> fail("The Emerald slot 39 was clicked, but no teleport/entry confirmation arrived within 30 seconds."));
     }
 
-    private void markEntered() {
-        if (!running || session == null || stage != Stage.WAITING_ENTRY || entryDetected) {
+    private void markEntered(String detectedBy) {
+        if (!running || session == null || stage != Stage.WAITING_ENTRY || !menuSlotClicked || tpaSent) {
             return;
         }
 
-        entryDetected = true;
+        teleportDetected = true;
         stage = Stage.WAITING_TPA;
         cancelStageTimeout();
-        status.accept("Destination entered. Sending /tpa mr_nelo in 7 seconds.");
+        String message = "Entry detected (" + detectedBy + "). Waiting 20 seconds before /tpa mr_nelo.";
+        status.accept(message);
+        trace(message);
 
         scheduler.schedule(() -> {
             if (!running || session == null || stage != Stage.WAITING_TPA || tpaSent) {
@@ -350,10 +468,93 @@ public final class AltCycleManager {
 
             session.send(new ServerboundChatCommandPacket(TPA_COMMAND));
             tpaSent = true;
-            status.accept("Sent /tpa mr_nelo from " + currentUsername + ".");
+            String sent = "Sent /tpa mr_nelo from " + currentUsername + ".";
+            status.accept(sent);
+            trace(sent);
             completedInBatch++;
             continueWithNext(ACCOUNT_SWITCH_DELAY_MS, completedInBatch >= 5);
-        }, 7_000L, TimeUnit.MILLISECONDS);
+        }, TPA_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void handleResourcePack(Session source, ClientboundResourcePackPushPacket packet) {
+        String message = "Server offered a resource pack. Automatically accepting it.";
+        status.accept(message);
+        trace(message + " URL: " + packet.getUrl());
+
+        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.ACCEPTED));
+
+        resourcePackExecutor.execute(() -> {
+            Path downloadedFile = null;
+            try {
+                URI uri = URI.create(packet.getUrl());
+                String scheme = uri.getScheme();
+                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                    throw new IOException("Resource pack URL must use HTTP or HTTPS.");
+                }
+
+                HttpRequest request = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofSeconds(90))
+                        .header("User-Agent", "HomeLoop-AltManager/1.1.2")
+                        .GET()
+                        .build();
+
+                HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    response.body().close();
+                    throw new IOException("Resource pack download returned HTTP " + response.statusCode() + ".");
+                }
+
+                downloadedFile = Files.createTempFile("homeloop-resource-pack-", ".zip");
+                MessageDigest digest = MessageDigest.getInstance("SHA-1");
+                long total = 0L;
+
+                try (InputStream input = response.body();
+                     OutputStream output = Files.newOutputStream(downloadedFile)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        total += read;
+                        if (total > MAX_RESOURCE_PACK_BYTES) {
+                            throw new IOException("Resource pack exceeds the 128 MiB safety limit.");
+                        }
+                        digest.update(buffer, 0, read);
+                        output.write(buffer, 0, read);
+                    }
+                }
+
+                String expectedHash = packet.getHash() == null ? "" : packet.getHash().trim().toLowerCase(Locale.ROOT);
+                String actualHash = HexFormat.of().formatHex(digest.digest());
+                if (!expectedHash.isEmpty() && !expectedHash.equals(actualHash)) {
+                    throw new IOException("Resource pack SHA-1 mismatch.");
+                }
+
+                final long downloadedBytes = total;
+                scheduler.execute(() -> {
+                    if (running && session == source) {
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.DOWNLOADED));
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.SUCCESSFULLY_LOADED));
+                        trace("Resource pack downloaded and acknowledged (" + downloadedBytes + " bytes).");
+                    }
+                });
+            } catch (Exception exception) {
+                String error = "Resource pack could not be downloaded: " + safeMessage(exception);
+                scheduler.execute(() -> {
+                    if (session == source) {
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.FAILED_DOWNLOAD));
+                        trace(error);
+                        status.accept(error);
+                    }
+                });
+            } finally {
+                if (downloadedFile != null) {
+                    try {
+                        Files.deleteIfExists(downloadedFile);
+                    } catch (IOException ignored) {
+                        // The temporary pack is disposable after its status is sent.
+                    }
+                }
+            }
+        });
     }
 
     private void continueWithNext(long delayMs, boolean startNewBatch) {
@@ -366,6 +567,7 @@ public final class AltCycleManager {
 
         if (startNewBatch) {
             status.accept("Five accounts completed. Waiting 40 seconds before the next batch.");
+            trace("Five accounts completed. Waiting 40 seconds before the next batch.");
             scheduler.schedule(() -> {
                 if (!running) {
                     return;
@@ -388,11 +590,19 @@ public final class AltCycleManager {
             return;
         }
 
+        String detail = "Alt account " + currentUsername + " failed at stage " + stage + ": " + reason
+                + " [menuOpened=" + menuOpened
+                + ", menuContentsSeen=" + menuContentsSeen
+                + ", menuSlotCount=" + currentMenuSlotCount
+                + ", clickedSlot39=" + menuSlotClicked
+                + ", teleportDetected=" + teleportDetected
+                + ", tpaSent=" + tpaSent + "]";
         running = false;
         cancelStageTimeout();
         disconnectCurrent("Alt manager stopped after an error.");
         stage = Stage.IDLE;
-        status.accept("Alt manager stopped: " + reason);
+        status.accept(detail);
+        trace(detail);
     }
 
     private void disconnectCurrent(String reason) {
@@ -408,11 +618,14 @@ public final class AltCycleManager {
         stage = Stage.CONNECTING;
         currentMenuId = -1;
         currentMenuStateId = 0;
+        currentMenuSlotCount = 0;
         sequence = 0;
         loginSeen = false;
         itemUsed = false;
+        menuOpened = false;
+        menuContentsSeen = false;
         menuSlotClicked = false;
-        entryDetected = false;
+        teleportDetected = false;
         tpaSent = false;
     }
 
@@ -429,6 +642,27 @@ public final class AltCycleManager {
         if (stageTimeout != null) {
             stageTimeout.cancel(false);
             stageTimeout = null;
+        }
+    }
+
+    private void trace(String message) {
+        String line = "[" + currentUsername + "][" + stage + "] " + message;
+        try {
+            Files.createDirectories(debugFile.getParent());
+            Files.writeString(
+                    debugFile,
+                    line + System.lineSeparator(),
+                    StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.APPEND
+            );
+        } catch (IOException ignored) {
+            // Diagnostics must not interrupt the account cycle.
+        }
+
+        if (verboseDebug) {
+            System.out.println("[Alt Manager] " + line);
+            status.accept("DEBUG: " + line);
         }
     }
 
@@ -488,14 +722,26 @@ public final class AltCycleManager {
                 || message.contains("الاسم مستخدم");
     }
 
+    private static boolean isRegistrationFailure(String message) {
+        return message.contains("usage:")
+                || message.contains("invalid password")
+                || message.contains("password is too")
+                || message.contains("registration failed")
+                || message.contains("could not register")
+                || message.contains("please register");
+    }
+
     private static boolean isEntryMessage(String message) {
-        return message.contains("welcome")
-                || message.contains("joined the server")
-                || message.contains("connected to")
-                || message.contains("server joined")
-                || message.contains("مرحبا")
-                || message.contains("اهلا")
-                || message.contains("تم دخول");
+        return message.contains("teleported")
+                || message.contains("you have been teleported")
+                || message.contains("sending you to")
+                || message.contains("transferred you")
+                || message.contains("transfer complete")
+                || message.contains("warped you")
+                || message.contains("تم نقلك")
+                || message.contains("تم انتقالك")
+                || message.contains("تم الانتقال")
+                || message.contains("تم تحويلك");
     }
 
     private static InetSocketAddress parseAddress(String value) {

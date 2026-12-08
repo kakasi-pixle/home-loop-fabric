@@ -33,6 +33,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     private static KeyBinding toggleKey;
     private static KeyBinding altToggleKey;
     private static AltCycleManager altManager;
+    private static int altF8PressStage;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
@@ -90,24 +91,39 @@ public final class HomeLoopClient implements ClientModInitializer {
             return;
         }
 
-        if (altManager.isRunning()) {
-            altManager.stop();
+        // F8 press 1: start. Press 2: enable live diagnostics. Press 3: stop.
+        if (altF8PressStage != 0 && !altManager.isRunning()) {
+            altF8PressStage = 0;
+        }
+
+        if (altF8PressStage == 0) {
+            if (client.player == null || client.world == null) {
+                message(client, "Join your server before starting Alt Manager.");
+                return;
+            }
+
+            var server = client.getCurrentServerEntry();
+            if (server == null || server.address == null || server.address.isBlank()) {
+                message(client, "Could not read the current server address.");
+                return;
+            }
+
+            altManager.start(server.address);
+            altF8PressStage = 1;
+            message(client, "Alt Manager started. Press F8 again to show incoming messages; press F8 a third time to stop.");
             return;
         }
 
-        if (client.player == null || client.world == null) {
-            message(client, "Join your server before starting Alt Manager.");
+        if (altF8PressStage == 1) {
+            altManager.setVerboseDebug(true);
+            altF8PressStage = 2;
+            message(client, "Live diagnostics enabled. Server messages will appear here and in the log file.");
             return;
         }
 
-        var server = client.getCurrentServerEntry();
-        if (server == null || server.address == null || server.address.isBlank()) {
-            message(client, "Could not read the current server address.");
-            return;
-        }
-
-        altManager.start(server.address);
-        message(client, "Alt Manager starting. Press F8 again to stop.");
+        altManager.stop();
+        altF8PressStage = 0;
+        message(client, "Alt Manager stop requested.");
     }
 
     private static void toggleAutomation(MinecraftClient client) {

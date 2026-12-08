@@ -9,33 +9,36 @@ Use Java 21 or newer:
 gradle clean build
 ```
 
-Install `build/libs/home-loop-1.1.1.jar` from the GitHub Actions artifact. Do not install the `-sources.jar` or `-dev-shadow.jar`.
+Install `build/libs/home-loop-1.1.2.jar` from the GitHub Actions artifact. Do not install the `-sources.jar` or `-dev-shadow.jar`.
 
 ## Home Loop
-1. Install Fabric Loader and Fabric API for Minecraft 1.21.11.
-2. Join a server and press `=`.
-3. The mod sends `/home`, waits for a container menu, clicks a red bed if present (otherwise the first bed), waits 0.5 seconds, and closes the menu.
-4. It waits 8 seconds and sends `/home` again.
-5. If the menu or bed does not appear, it retries `/home` after 3 seconds.
-6. Press `=` again to stop.
+- Join a server and press `=`.
+- The mod sends `/home`, clicks a bed from the menu, closes it after 0.5 seconds, and repeats after 8 seconds.
+- If the menu or bed is missing, it retries `/home` after 3 seconds.
+- Press `=` again to stop.
 
 ## Alt Manager
 1. Join the target server in Minecraft first.
-2. Press `F8` to start or stop the Alt Manager.
-3. The manager reads the connected server address and connects one offline-mode client at a time.
-4. Each client gets a unique random username containing 5–9 lowercase English letters or digits. Used names are saved in `config/homeloop-alt-used-names.txt` and are not reused.
-5. After joining, the client sends `/reg kilo kilo`, selects hotbar slot 1, and right-clicks it without checking the item type.
-6. After the selector opens, the manager clicks fixed slot `39` (zero-based), corresponding to row 5, column 4 in the supplied nine-column menu image. It does not search for an Emerald item or compare its name.
-7. After detecting entry (or a bounded 18-second fallback), it waits 7 seconds and sends `/tpa mr_nelo` once, then disconnects and proceeds to the next username.
-8. After five successful accounts, it waits 40 seconds before starting another batch of five. Press `F8` to stop the cycle.
+2. Press `F8` once to start the Alt Manager.
+3. After joining, the client sends `/reg kilo kilo`, waits 7 seconds, selects hotbar slot 1, and right-clicks it.
+4. After the selector opens, it waits 5 seconds and clicks fixed slot `39` (zero-based), matching row 5, column 4 in the supplied menu image.
+5. It waits for an actual teleport/entry signal. If none is received within 30 seconds, it stops and reports the current stage and diagnostic flags rather than sending TPA.
+6. After entry is detected, it waits 20 seconds and sends `/tpa mr_nelo` once.
+7. It switches to the next unique username. After five successful accounts, it waits 40 seconds before starting another batch.
 
-### Alt Manager requirements
-- This mode is intended for a server you administer and must allow offline-mode username connections and a `/reg` command.
-- It does not create Microsoft/Mojang accounts. It creates distinct offline-mode player names on servers configured to accept them.
-- The first hotbar slot is used directly. The selector layout must match the supplied image, with Emerald at zero-based slot 39.
-- If the server is online-mode only, or uses a different registration/menu flow, the Alt Manager will stop with a connection or timeout message.
-- The client bots are separate background network sessions; they are not additional controllable windows.
+## F8 controls
+- First press: start the Alt Manager.
+- Second press: enable live diagnostics. Incoming server chat and packet events appear in game chat and the Java console.
+- Third press: stop the Alt Manager.
 
-## Keys
-- `=`: Toggle Home Loop.
-- `F8`: Toggle Alt Manager.
+Diagnostics are also written to `config/homeloop-alt-debug.log`. Used usernames are stored in `config/homeloop-alt-used-names.txt`.
+
+## Resource packs
+When the server offers a resource pack, the Alt Manager automatically accepts it, downloads it over HTTP/HTTPS (up to 128 MiB), verifies its SHA-1 when supplied, then reports download completion.
+
+## Requirements
+- The server must allow offline-mode username connections and provide a `/reg` command.
+- The first hotbar slot must contain the selector item.
+- The selector layout must match the supplied image, with the target at zero-based slot 39.
+- This manager creates offline-mode player names, not Microsoft/Mojang accounts. It is intended for servers you administer.
+- The client bots are background network sessions, not separate controllable Minecraft windows.
