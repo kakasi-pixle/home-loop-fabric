@@ -1,6 +1,7 @@
 package com.shawarma.homeloop;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.geysermc.mcprotocollib.auth.SessionService;
 import org.geysermc.mcprotocollib.network.ClientSession;
 import org.geysermc.mcprotocollib.network.Session;
@@ -57,7 +58,9 @@ import java.util.function.Consumer;
 
 public final class AltCycleManager {
     private static final String REGISTRATION_COMMAND = "reg kilo kilo";
-    private static final String TPA_COMMAND = "tpa mr_nelo";
+    private static final String TPA_COMMAND = "/tpa mr_nelo";
+    private static final String TPA_PACKET_COMMAND = stripLeadingSlash(TPA_COMMAND);
+    private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
     private static final String USERNAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
     // Screenshot layout: Emerald is row 5, column 4 in a nine-column menu.
@@ -71,7 +74,7 @@ public final class AltCycleManager {
     private static final long MENU_OPEN_TIMEOUT_MS = 20_000L;
     private static final long ENTRY_TIMEOUT_MS = 30_000L;
     private static final long TPA_DELAY_MS = 20_000L;
-    private static final long TPA_FLUSH_DELAY_MS = 3_000L;
+    private static final long TPA_FLUSH_DELAY_MS = 15_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
     private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
@@ -133,6 +136,7 @@ public final class AltCycleManager {
     private boolean entryDetected;
     private boolean teleportDetected;
     private boolean tpaSent;
+    private boolean tpaResponseSeen;
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
@@ -378,16 +382,26 @@ public final class AltCycleManager {
     }
 
     private void handleChat(ClientboundSystemChatPacket packet) {
-        String message = packet.getContent().toString();
+        String message = PLAIN_TEXT.serialize(packet.getContent()).trim();
+        if (message.isEmpty()) {
+            return;
+        }
+
         String lowerMessage = message.toLowerCase(Locale.ROOT);
         trace("SERVER CHAT: " + message);
 
+        if (tpaSent) {
+            trace("POST-TPA SERVER MESSAGE: " + message);
+            if (isTpaResponseMessage(lowerMessage)) {
+                tpaResponseSeen = true;
+                status.accept("Server response after /tpa: " + message);
+                trace("TPA RESPONSE DETECTED: " + message);
+            }
+        }
+
         if ((stage == Stage.WAITING_REGISTER || stage == Stage.WAITING_COMPASS)
                 && isAlreadyRegistered(lowerMessage)) {
-            String notice = currentUsername + " is already registered. Skipping and generating a new username.";
-            status.accept(notice);
-            trace(notice);
-            continueWithNext(1_000L, false);
+            fail("The generated test username is already registered on this server. This one-account diagnostic stopped without creating another account.");
             return;
         }
 
@@ -489,27 +503,37 @@ public final class AltCycleManager {
         }
 
         try {
-            // Minecraft's command packet takes the command without the leading slash.
-            trace("Sending command packet now: /" + TPA_COMMAND);
-            selectedSession.send(new ServerboundChatCommandPacket(TPA_COMMAND));
+            // Keep the slash in the human-facing command, but omit it from the
+            // wire payload as required by Minecraft's chat_command packet.
+            trace("OUTGOING COMMAND: " + TPA_COMMAND + " [protocol payload: " + TPA_PACKET_COMMAND + "]");
+            selectedSession.send(new ServerboundChatCommandPacket(TPA_PACKET_COMMAND));
             tpaSent = true;
 
-            String sent = "Sent /tpa mr_nelo from " + currentUsername + ". Keeping connection open for 3 seconds.";
+            String sent = "Queued /tpa mr_nelo for " + currentUsername
+                    + ". Keeping this test account connected for 15 seconds to capture the server response.";
             status.accept(sent);
             trace(sent);
 
-            // Keep the socket alive long enough to flush the command and receive the server response.
             scheduler.schedule(() -> {
                 if (!running || session != selectedSession) {
                     return;
                 }
 
-                completedInBatch++;
-                trace("TPA response grace period finished. Switching to the next account.");
-                continueWithNext(ACCOUNT_SWITCH_DELAY_MS, completedInBatch >= 5);
+                if (tpaResponseSeen) {
+                    status.accept("The server returned a response to /tpa. Check the diagnostic log for its exact text.");
+                    trace("Single-account test finished: a TPA response was received.");
+                } else {
+                    status.accept("No explicit TPA response was received during the 15-second wait. The command packet was queued; check server permissions, TPA settings, and target availability.");
+                    trace("Single-account test finished: no explicit TPA response was observed.");
+                }
+
+                running = false;
+                cancelStageTimeout();
+                disconnectCurrent("Single-account TPA diagnostic finished.");
+                stage = Stage.IDLE;
             }, TPA_FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
-            fail("Could not send /tpa mr_nelo: " + safeMessage(exception));
+            fail("Could not queue /tpa mr_nelo: " + safeMessage(exception));
         }
     }
 
@@ -666,6 +690,7 @@ public final class AltCycleManager {
         entryDetected = false;
         teleportDetected = false;
         tpaSent = false;
+        tpaResponseSeen = false;
     }
 
     private void timeoutAfter(long delayMs, Stage expectedStage, Runnable action) {
@@ -768,6 +793,32 @@ public final class AltCycleManager {
                 || message.contains("registration failed")
                 || message.contains("could not register")
                 || message.contains("please register");
+    }
+
+    private static String stripLeadingSlash(String command) {
+        String normalized = command == null ? "" : command.trim();
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        return normalized;
+    }
+
+    private static boolean isTpaResponseMessage(String message) {
+        return message.contains("teleport request sent")
+                || message.contains("request sent to")
+                || message.contains("sent a teleport request")
+                || message.contains("has been sent")
+                || message.contains("accepted your teleport")
+                || message.contains("denied your teleport")
+                || message.contains("request was denied")
+                || message.contains("player is not online")
+                || message.contains("player not found")
+                || message.contains("teleport requests are disabled")
+                || message.contains("you cannot teleport")
+                || message.contains("you don't have permission")
+                || message.contains("no permission")
+                || message.contains("unknown command")
+                || message.contains("cooldown");
     }
 
     private static boolean isEntryMessage(String message) {

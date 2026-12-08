@@ -31,6 +31,7 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
     shadow("org.geysermc.mcprotocollib:protocol:1.21.11-1")
+    shadow("net.kyori:adventure-text-serializer-plain:4.25.0")
 }
 
 tasks.named('shadowJar') {
