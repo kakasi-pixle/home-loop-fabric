@@ -3,7 +3,7 @@
   "id": "homeloop",
   "version": "${version}",
   "name": "Home Loop",
-  "description": "Client-side Home Loop and multi-account manager.",
+  "description": "Client-side helper for home menus in single-player and multiplayer.",
   "authors": ["Shawarma"],
   "environment": "client",
   "entrypoints": {

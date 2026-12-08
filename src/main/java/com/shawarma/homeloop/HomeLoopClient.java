@@ -2,7 +2,6 @@ package com.shawarma.homeloop;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -19,8 +18,8 @@ import org.lwjgl.glfw.GLFW;
 
 public final class HomeLoopClient implements ClientModInitializer {
     private static final long MENU_CLOSE_DELAY_MS = 500L;
-    private static final long HOME_REPEAT_DELAY_MS = 7_000L;
-    private static final long MENU_WAIT_WARNING_MS = 15_000L;
+    private static final long HOME_REPEAT_DELAY_MS = 8_000L;
+    private static final long BED_RETRY_DELAY_MS = 3_000L;
     private static final String HOME_COMMAND = "home";
 
     private enum CycleState {
@@ -31,13 +30,12 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static KeyBinding toggleKey;
-    private static KeyBinding accountsKey;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
     private static long waitingStartedAt;
-    private static boolean menuWarningShown;
-    private static boolean bedWarningShown;
+    private static long bedMissingSince;
+    private static boolean retryNoticeShown;
 
     @Override
     public void onInitializeClient() {
@@ -52,21 +50,7 @@ public final class HomeLoopClient implements ClientModInitializer {
                 category
         ));
 
-        accountsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.homeloop.accounts",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_O,
-                category
-        ));
-
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> HeadlessBotManager.shutdown());
-
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (accountsKey.wasPressed()) {
-                if (client.currentScreen == null) {
-                    client.setScreen(new AccountManagerScreen());
-                }
-            }
             while (toggleKey.wasPressed()) {
                 toggleAutomation(client);
             }
@@ -86,16 +70,17 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         if (!enabled) {
             state = CycleState.IDLE;
+            bedMissingSince = 0L;
             message(client, "Automation stopped.");
             return;
         }
 
-        menuWarningShown = false;
-        bedWarningShown = false;
-        sendHome(client);
+        retryNoticeShown = false;
+        bedMissingSince = 0L;
+        sendHome(client, true);
     }
 
-    private static void sendHome(MinecraftClient client) {
+    private static void sendHome(MinecraftClient client, boolean announce) {
         if (client.player == null || client.player.networkHandler == null) {
             enabled = false;
             state = CycleState.IDLE;
@@ -106,9 +91,25 @@ public final class HomeLoopClient implements ClientModInitializer {
         client.player.networkHandler.sendChatCommand(HOME_COMMAND);
         state = CycleState.WAITING_FOR_MENU;
         waitingStartedAt = System.currentTimeMillis();
-        menuWarningShown = false;
-        bedWarningShown = false;
-        message(client, "Sent /home. Waiting for the menu and a bed...");
+        bedMissingSince = 0L;
+
+        if (announce) {
+            retryNoticeShown = false;
+            message(client, "Sent /home. Waiting for a bed...");
+        }
+    }
+
+    private static void retryHome(MinecraftClient client) {
+        if (!retryNoticeShown) {
+            retryNoticeShown = true;
+            message(client, "No bed found. Retrying /home after 3 seconds...");
+        }
+
+        if (client.currentScreen instanceof HandledScreen<?>) {
+            client.player.closeHandledScreen();
+        }
+
+        sendHome(client, false);
     }
 
     private static void tickAutomation(MinecraftClient client) {
@@ -125,7 +126,7 @@ public final class HomeLoopClient implements ClientModInitializer {
             case CLOSE_MENU -> closeMenu(client, now);
             case WAITING_BEFORE_HOME -> {
                 if (now >= stateDeadline) {
-                    sendHome(client);
+                    sendHome(client, true);
                 }
             }
             case IDLE -> {
@@ -136,9 +137,8 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static void waitForMenuAndClickBed(MinecraftClient client, long now) {
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
-            if (!menuWarningShown && now - waitingStartedAt >= MENU_WAIT_WARNING_MS) {
-                menuWarningShown = true;
-                message(client, "The menu has not opened yet. Waiting for the /home menu...");
+            if (now - waitingStartedAt >= BED_RETRY_DELAY_MS) {
+                retryHome(client);
             }
             return;
         }
@@ -149,14 +149,17 @@ public final class HomeLoopClient implements ClientModInitializer {
         }
 
         if (bedSlot == null) {
-            if (!bedWarningShown) {
-                bedWarningShown = true;
-                message(client, "The menu opened, but no bed was found. Searching the menu...");
+            if (bedMissingSince == 0L) {
+                bedMissingSince = now;
+            } else if (now - bedMissingSince >= BED_RETRY_DELAY_MS) {
+                retryHome(client);
             }
             return;
         }
 
-        bedWarningShown = false;
+        bedMissingSince = 0L;
+        retryNoticeShown = false;
+
         client.interactionManager.clickSlot(
                 client.player.currentScreenHandler.syncId,
                 bedSlot.id,
@@ -182,7 +185,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         state = CycleState.WAITING_BEFORE_HOME;
         stateDeadline = now + HOME_REPEAT_DELAY_MS;
-        message(client, "Menu closed. Sending /home again in 7 seconds.");
+        message(client, "Menu closed. Sending /home again in 8 seconds.");
     }
 
     private static Slot findBedSlot(java.util.List<Slot> slots, boolean redOnly) {
