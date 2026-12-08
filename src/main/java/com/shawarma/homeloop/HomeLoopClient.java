@@ -10,35 +10,31 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Properties;
-
 public final class HomeLoopClient implements ClientModInitializer {
     private static final long CLICK_INTERVAL_MS = 6_000L;
-    private static final Path CONFIG_PATH = Path.of("config", "homeloop.properties");
+    private static final long MENU_WAIT_WARNING_MS = 15_000L;
+    private static final String HOME_COMMAND = "home";
 
     private static KeyBinding toggleKey;
     private static boolean enabled;
-    private static String command = "home";
-    private static String targetItemId = "";
     private static long nextClickAt;
+    private static long startedAt;
+    private static boolean menuDetected;
+    private static boolean waitWarningShown;
+    private static boolean bedWarningShown;
 
     @Override
     public void onInitializeClient() {
-        loadConfig();
-
         KeyBinding.Category category = KeyBinding.Category.create(
                 Identifier.of("homeloop", "general")
         );
+
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.homeloop.toggle",
                 InputUtil.Type.KEYSYM,
@@ -48,58 +44,40 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.wasPressed()) {
-                handleKey(client);
+                toggleAutomation(client);
             }
+
             if (enabled) {
                 tickAutomation(client);
             }
         });
     }
 
-    private static void handleKey(MinecraftClient client) {
+    private static void toggleAutomation(MinecraftClient client) {
         if (client.player == null || client.world == null) {
             return;
         }
 
-        // Hold Shift while pressing '=' to capture or replace the selected item.
-        if (client.player.isSneaking()) {
-            ItemStack held = client.player.getMainHandStack();
-            if (held.isEmpty()) {
-                message(client, "امسك العنصر في يدك الرئيسية، ثم اضغط Shift + = لاختياره.");
-                return;
-            }
-            targetItemId = Registries.ITEM.getId(held.getItem()).toString();
-            saveConfig();
-            enabled = false;
-            message(client, "تم حفظ العنصر: " + targetItemId + " | اضغط = للتشغيل.");
-            return;
-        }
-
-        if (targetItemId.isBlank()) {
-            ItemStack held = client.player.getMainHandStack();
-            if (held.isEmpty()) {
-                message(client, "امسك العنصر المطلوب ثم اضغط = لاختياره.");
-                return;
-            }
-            targetItemId = Registries.ITEM.getId(held.getItem()).toString();
-            saveConfig();
-            message(client, "تم اختيار " + targetItemId + ". اضغط = مرة أخرى للتشغيل.");
-            return;
-        }
-
         enabled = !enabled;
-        if (enabled) {
-            nextClickAt = System.currentTimeMillis() + CLICK_INTERVAL_MS;
-            String cmd = command.trim();
-            if (cmd.startsWith("/")) {
-                cmd = cmd.substring(1);
-            }
-            if (!cmd.isBlank() && client.player.networkHandler != null) {
-                client.player.networkHandler.sendChatCommand(cmd);
-            }
-            message(client, "تم التشغيل. سيتم الضغط على العنصر المحدد كل 6 ثوانٍ عند فتح واجهة صندوق.");
+
+        if (!enabled) {
+            message(client, "تم إيقاف التشغيل.");
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        startedAt = now;
+        nextClickAt = now;
+        menuDetected = false;
+        waitWarningShown = false;
+        bedWarningShown = false;
+
+        if (client.player.networkHandler != null) {
+            client.player.networkHandler.sendChatCommand(HOME_COMMAND);
+            message(client, "تم إرسال /home. في انتظار القائمة والسرير...");
         } else {
-            message(client, "تم الإيقاف.");
+            enabled = false;
+            message(client, "تعذر إرسال /home: اتصال اللاعب غير جاهز.");
         }
     }
 
@@ -109,18 +87,54 @@ public final class HomeLoopClient implements ClientModInitializer {
             return;
         }
 
+        long now = System.currentTimeMillis();
+
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
+            if (!menuDetected && !waitWarningShown && now - startedAt >= MENU_WAIT_WARNING_MS) {
+                waitWarningShown = true;
+                message(client, "أمر /home لم يفتح قائمة حتى الآن. تأكد أن الأمر يفتح قائمة على السيرفر.");
+            }
             return;
         }
 
-        long now = System.currentTimeMillis();
+        if (!menuDetected) {
+            menuDetected = true;
+            message(client, "تم فتح القائمة. جاري البحث عن سرير...");
+        }
+
         if (now < nextClickAt) {
             return;
         }
 
         var handler = client.player.currentScreenHandler;
-        for (var slot : handler.slots) {
-            // Never click the player's own inventory; only inspect container slots.
+        Slot bedSlot = findBedSlot(handler.slots, true);
+
+        if (bedSlot == null) {
+            bedSlot = findBedSlot(handler.slots, false);
+        }
+
+        if (bedSlot == null) {
+            nextClickAt = now + CLICK_INTERVAL_MS;
+            if (!bedWarningShown) {
+                bedWarningShown = true;
+                message(client, "القائمة مفتوحة لكن لم أجد أي سرير في خاناتها. سأواصل البحث كل 6 ثوانٍ.");
+            }
+            return;
+        }
+
+        bedWarningShown = false;
+        client.interactionManager.clickSlot(
+                handler.syncId,
+                bedSlot.id,
+                0,
+                SlotActionType.PICKUP,
+                client.player
+        );
+        nextClickAt = now + CLICK_INTERVAL_MS;
+    }
+
+    private static Slot findBedSlot(java.util.List<Slot> slots, boolean redOnly) {
+        for (Slot slot : slots) {
             if (slot.inventory instanceof PlayerInventory) {
                 continue;
             }
@@ -130,64 +144,24 @@ public final class HomeLoopClient implements ClientModInitializer {
                 continue;
             }
 
-            String id = Registries.ITEM.getId(stack.getItem()).toString();
-            if (targetItemId.equals(id)) {
-                // A normal left click, exactly once per interval.
-                client.interactionManager.clickSlot(
-                        handler.syncId,
-                        slot.id,
-                        0,
-                        SlotActionType.PICKUP,
-                        client.player
-                );
-                nextClickAt = now + CLICK_INTERVAL_MS;
-                return;
+            Identifier id = Registries.ITEM.getId(stack.getItem());
+            String path = id.getPath();
+
+            if (redOnly) {
+                if (id.equals(Identifier.of("minecraft", "red_bed"))) {
+                    return slot;
+                }
+            } else if (path.endsWith("_bed")) {
+                return slot;
             }
         }
 
-        // If the selected item is not in this container, check again in six seconds.
-        nextClickAt = now + CLICK_INTERVAL_MS;
+        return null;
     }
 
     private static void message(MinecraftClient client, String text) {
         if (client.player != null) {
             client.player.sendMessage(Text.literal("[Home Loop] " + text), false);
-        }
-    }
-
-    private static void loadConfig() {
-        try {
-            Files.createDirectories(CONFIG_PATH.getParent());
-            if (!Files.exists(CONFIG_PATH)) {
-                saveConfig();
-                return;
-            }
-
-            Properties properties = new Properties();
-            try (InputStream in = Files.newInputStream(CONFIG_PATH)) {
-                properties.load(in);
-            }
-            command = properties.getProperty("command", "home").trim();
-            targetItemId = properties.getProperty("item-id", "").trim();
-            if (command.isBlank()) {
-                command = "home";
-            }
-        } catch (IOException ignored) {
-            command = "home";
-            targetItemId = "";
-        }
-    }
-
-    private static void saveConfig() {
-        try {
-            Files.createDirectories(CONFIG_PATH.getParent());
-            Properties properties = new Properties();
-            properties.setProperty("command", command);
-            properties.setProperty("item-id", targetItemId);
-            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
-                properties.store(out, "Home Loop configuration. Set command=home or your server command.");
-            }
-        } catch (IOException ignored) {
         }
     }
 }
