@@ -4,14 +4,15 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
-import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -47,48 +48,63 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.wasPressed()) {
-                toggle(client);
+                handleKey(client);
             }
-
             if (enabled) {
                 tickAutomation(client);
             }
         });
     }
 
-    private static void toggle(MinecraftClient client) {
+    private static void handleKey(MinecraftClient client) {
         if (client.player == null || client.world == null) {
+            return;
+        }
+
+        // Hold Shift while pressing '=' to capture or replace the selected item.
+        if (client.player.isSneaking()) {
+            ItemStack held = client.player.getMainHandStack();
+            if (held.isEmpty()) {
+                message(client, "امسك العنصر في يدك الرئيسية، ثم اضغط Shift + = لاختياره.");
+                return;
+            }
+            targetItemId = Registries.ITEM.getId(held.getItem()).toString();
+            saveConfig();
+            enabled = false;
+            message(client, "تم حفظ العنصر: " + targetItemId + " | اضغط = للتشغيل.");
             return;
         }
 
         if (targetItemId.isBlank()) {
             ItemStack held = client.player.getMainHandStack();
             if (held.isEmpty()) {
-                message(client, "امسك العنصر المطلوب في يدك الرئيسية ثم اضغط =");
+                message(client, "امسك العنصر المطلوب ثم اضغط = لاختياره.");
                 return;
             }
-
             targetItemId = Registries.ITEM.getId(held.getItem()).toString();
             saveConfig();
-            message(client, "تم اختيار العنصر: " + targetItemId + " | اضغط = للتشغيل");
+            message(client, "تم اختيار " + targetItemId + ". اضغط = مرة أخرى للتشغيل.");
             return;
         }
 
         enabled = !enabled;
         if (enabled) {
             nextClickAt = System.currentTimeMillis() + CLICK_INTERVAL_MS;
-            String cmd = command.startsWith("/") ? command.substring(1) : command;
+            String cmd = command.trim();
+            if (cmd.startsWith("/")) {
+                cmd = cmd.substring(1);
+            }
             if (!cmd.isBlank() && client.player.networkHandler != null) {
                 client.player.networkHandler.sendChatCommand(cmd);
             }
-            message(client, "Home Loop: تشغيل");
+            message(client, "تم التشغيل. سيتم الضغط على العنصر المحدد كل 6 ثوانٍ عند فتح واجهة صندوق.");
         } else {
-            message(client, "Home Loop: إيقاف");
+            message(client, "تم الإيقاف.");
         }
     }
 
     private static void tickAutomation(MinecraftClient client) {
-        if (client.player == null || client.world == null) {
+        if (client.player == null || client.world == null || client.interactionManager == null) {
             enabled = false;
             return;
         }
@@ -101,10 +117,14 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (now < nextClickAt) {
             return;
         }
-        nextClickAt = now + CLICK_INTERVAL_MS;
 
         var handler = client.player.currentScreenHandler;
         for (var slot : handler.slots) {
+            // Never click the player's own inventory; only inspect container slots.
+            if (slot.inventory instanceof PlayerInventory) {
+                continue;
+            }
+
             ItemStack stack = slot.getStack();
             if (stack.isEmpty()) {
                 continue;
@@ -112,16 +132,21 @@ public final class HomeLoopClient implements ClientModInitializer {
 
             String id = Registries.ITEM.getId(stack.getItem()).toString();
             if (targetItemId.equals(id)) {
+                // A normal left click, exactly once per interval.
                 client.interactionManager.clickSlot(
                         handler.syncId,
                         slot.id,
                         0,
-                        SlotActionType.QUICK_MOVE,
+                        SlotActionType.PICKUP,
                         client.player
                 );
+                nextClickAt = now + CLICK_INTERVAL_MS;
                 return;
             }
         }
+
+        // If the selected item is not in this container, check again in six seconds.
+        nextClickAt = now + CLICK_INTERVAL_MS;
     }
 
     private static void message(MinecraftClient client, String text) {
@@ -144,6 +169,9 @@ public final class HomeLoopClient implements ClientModInitializer {
             }
             command = properties.getProperty("command", "home").trim();
             targetItemId = properties.getProperty("item-id", "").trim();
+            if (command.isBlank()) {
+                command = "home";
+            }
         } catch (IOException ignored) {
             command = "home";
             targetItemId = "";
@@ -157,7 +185,7 @@ public final class HomeLoopClient implements ClientModInitializer {
             properties.setProperty("command", command);
             properties.setProperty("item-id", targetItemId);
             try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
-                properties.store(out, "Home Loop configuration");
+                properties.store(out, "Home Loop configuration. Set command=home or your server command.");
             }
         } catch (IOException ignored) {
         }
