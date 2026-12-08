@@ -1,6 +1,7 @@
 package com.shawarma.homeloop;
 
 import net.kyori.adventure.text.Component;
+import org.geysermc.mcprotocollib.auth.SessionService;
 import org.geysermc.mcprotocollib.network.ClientSession;
 import org.geysermc.mcprotocollib.network.Session;
 import org.geysermc.mcprotocollib.network.event.session.DisconnectedEvent;
@@ -9,12 +10,9 @@ import org.geysermc.mcprotocollib.network.factory.ClientNetworkSessionFactory;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.MinecraftConstants;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
-import org.geysermc.mcprotocollib.auth.SessionService;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
-import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
-import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundRegistryDataPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRespawnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
@@ -34,7 +32,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -49,6 +46,16 @@ public final class AltCycleManager {
     private static final String REGISTRATION_COMMAND = "reg kilo kilo";
     private static final String TPA_COMMAND = "tpa mr_nelo";
     private static final String USERNAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+    // Screenshot layout: Emerald is row 5, column 4 in a nine-column menu.
+    // Slot indices are zero-based: (4 * 9) + 3 = 39.
+    private static final int EMERALD_MENU_SLOT = 39;
+    private static final int FIRST_HOTBAR_SLOT = 0;
+
+    private static final long REGISTER_DELAY_MS = 1_200L;
+    private static final long USE_FIRST_SLOT_DELAY_MS = 1_000L;
+    private static final long MENU_TIMEOUT_MS = 20_000L;
+    private static final long ENTRY_TIMEOUT_MS = 18_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
 
@@ -56,9 +63,7 @@ public final class AltCycleManager {
         IDLE,
         CONNECTING,
         WAITING_REGISTER,
-        WAITING_COMPASS,
         WAITING_MENU,
-        WAITING_EMERALD,
         WAITING_ENTRY,
         WAITING_TPA
     }
@@ -83,19 +88,15 @@ public final class AltCycleManager {
     private String currentUsername;
 
     private int completedInBatch;
-    private int compassItemId = -1;
-    private int emeraldItemId = -1;
     private int currentMenuId = -1;
     private int currentMenuStateId;
     private int sequence;
 
     private boolean loginSeen;
-    private boolean compassUsed;
-    private boolean emeraldClicked;
+    private boolean itemUsed;
+    private boolean menuSlotClicked;
     private boolean entryDetected;
     private boolean tpaSent;
-
-    private final Map<Integer, ItemStack> menuItems = new HashMap<>();
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
@@ -192,29 +193,8 @@ public final class AltCycleManager {
     }
 
     private void handlePacket(Packet packet) {
-        if (packet instanceof ClientboundRegistryDataPacket registryPacket) {
-            readItemRegistry(registryPacket);
-            return;
-        }
-
         if (packet instanceof ClientboundLoginPacket) {
-            if (!loginSeen) {
-                loginSeen = true;
-                cancelStageTimeout();
-                stage = Stage.WAITING_REGISTER;
-                status.accept(currentUsername + " joined. Sending /reg kilo kilo.");
-                scheduler.schedule(() -> {
-                    if (!running || session == null || stage != Stage.WAITING_REGISTER) {
-                        return;
-                    }
-
-                    session.send(new ServerboundChatCommandPacket(REGISTRATION_COMMAND));
-                    stage = Stage.WAITING_COMPASS;
-                    timeoutAfter(25_000L, Stage.WAITING_COMPASS,
-                            () -> fail("No compass appeared in hotbar slot 1 after registration."));
-                    status.accept("Registration command sent. Waiting for the compass.");
-                }, 1_200L, TimeUnit.MILLISECONDS);
-            }
+            handleLogin();
             return;
         }
 
@@ -224,14 +204,10 @@ public final class AltCycleManager {
         }
 
         if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
-            if (stage == Stage.WAITING_MENU || stage == Stage.WAITING_EMERALD) {
+            if (stage == Stage.WAITING_MENU) {
                 currentMenuId = openScreenPacket.getContainerId();
                 currentMenuStateId = 0;
-                menuItems.clear();
-                stage = Stage.WAITING_EMERALD;
-                timeoutAfter(20_000L, Stage.WAITING_EMERALD,
-                        () -> fail("The selector opened, but no emerald item was found."));
-                status.accept("Compass menu opened. Looking for the emerald item.");
+                status.accept("Selector opened. Waiting for its inventory slots.");
             }
             return;
         }
@@ -253,26 +229,53 @@ public final class AltCycleManager {
         }
     }
 
-    private void readItemRegistry(ClientboundRegistryDataPacket packet) {
-        if (!"minecraft:item".equals(packet.getRegistry().asString())) {
+    private void handleLogin() {
+        if (loginSeen || session == null) {
             return;
         }
 
-        var entries = packet.getEntries();
-        for (int index = 0; index < entries.size(); index++) {
-            String identifier = entries.get(index).getId().asString();
-            if ("minecraft:compass".equals(identifier)) {
-                compassItemId = index;
-            } else if ("minecraft:emerald".equals(identifier)) {
-                emeraldItemId = index;
+        loginSeen = true;
+        cancelStageTimeout();
+        stage = Stage.WAITING_REGISTER;
+        status.accept(currentUsername + " joined. Sending /reg kilo kilo.");
+
+        scheduler.schedule(() -> {
+            if (!running || session == null || stage != Stage.WAITING_REGISTER) {
+                return;
             }
-        }
+
+            session.send(new ServerboundChatCommandPacket(REGISTRATION_COMMAND));
+            stage = Stage.WAITING_MENU;
+            status.accept("Registration command sent. Selecting hotbar slot 1 and right-clicking it.");
+
+            timeoutAfter(MENU_TIMEOUT_MS, Stage.WAITING_MENU,
+                    () -> fail("The selector menu did not open after using hotbar slot 1."));
+
+            scheduler.schedule(() -> {
+                if (!running || session == null || stage != Stage.WAITING_MENU || itemUsed) {
+                    return;
+                }
+
+                itemUsed = true;
+                session.send(new ServerboundSetCarriedItemPacket(FIRST_HOTBAR_SLOT));
+                scheduler.schedule(() -> {
+                    if (!running || session == null || stage != Stage.WAITING_MENU) {
+                        return;
+                    }
+
+                    // This packet is the main-hand use action (right-click).
+                    session.send(new ServerboundUseItemPacket(Hand.MAIN_HAND, sequence++, 0.0f, 0.0f));
+                    status.accept("Right-clicked the item in hotbar slot 1.");
+                }, 350L, TimeUnit.MILLISECONDS);
+            }, USE_FIRST_SLOT_DELAY_MS, TimeUnit.MILLISECONDS);
+        }, REGISTER_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
     private void handleChat(ClientboundSystemChatPacket packet) {
         String message = packet.getContent().toString().toLowerCase(Locale.ROOT);
 
-        if (isAlreadyRegistered(message)) {
+        if ((stage == Stage.WAITING_REGISTER || stage == Stage.WAITING_MENU)
+                && isAlreadyRegistered(message)) {
             status.accept(currentUsername + " is already registered. Skipping and generating a new username.");
             continueWithNext(1_000L, false);
             return;
@@ -284,93 +287,50 @@ public final class AltCycleManager {
     }
 
     private void handleContainerContents(ClientboundContainerSetContentPacket packet) {
-        ItemStack[] items = packet.getItems();
-
-        if (packet.getContainerId() == 0) {
-            if (stage == Stage.WAITING_COMPASS && !compassUsed && compassItemId >= 0
-                    && items.length > 36 && isItem(items[36], compassItemId)) {
-                useCompass();
-            }
+        if (stage != Stage.WAITING_MENU || packet.getContainerId() != currentMenuId || menuSlotClicked) {
             return;
         }
 
-        if (stage == Stage.WAITING_EMERALD && packet.getContainerId() == currentMenuId) {
-            currentMenuStateId = packet.getStateId();
-            menuItems.clear();
-            for (int index = 0; index < items.length; index++) {
-                if (items[index] != null) {
-                    menuItems.put(index, items[index]);
-                }
-            }
-            clickEmeraldIfPresent();
+        currentMenuStateId = packet.getStateId();
+        if (packet.getItems().length <= EMERALD_MENU_SLOT) {
+            fail("The selector inventory has fewer than 40 slots; fixed slot 39 is not available.");
+            return;
         }
+
+        clickFixedEmeraldSlot();
     }
 
     private void handleContainerSlot(ClientboundContainerSetSlotPacket packet) {
-        if (packet.getContainerId() == 0 && packet.getSlot() == 36
-                && stage == Stage.WAITING_COMPASS && !compassUsed
-                && compassItemId >= 0 && isItem(packet.getItem(), compassItemId)) {
-            useCompass();
+        if (stage != Stage.WAITING_MENU
+                || packet.getContainerId() != currentMenuId
+                || packet.getSlot() != EMERALD_MENU_SLOT
+                || menuSlotClicked) {
             return;
         }
 
-        if (stage == Stage.WAITING_EMERALD && packet.getContainerId() == currentMenuId) {
-            currentMenuStateId = packet.getStateId();
-            if (packet.getItem() == null) {
-                menuItems.remove(packet.getSlot());
-            } else {
-                menuItems.put(packet.getSlot(), packet.getItem());
-            }
-            clickEmeraldIfPresent();
-        }
+        currentMenuStateId = packet.getStateId();
+        clickFixedEmeraldSlot();
     }
 
-    private void useCompass() {
-        if (session == null || compassUsed) {
+    private void clickFixedEmeraldSlot() {
+        if (!running || session == null || menuSlotClicked || currentMenuId < 0) {
             return;
         }
 
-        compassUsed = true;
-        stage = Stage.WAITING_MENU;
-        cancelStageTimeout();
-        session.send(new ServerboundSetCarriedItemPacket(0));
-        status.accept("Compass found in hotbar slot 1. Right-clicking it.");
+        menuSlotClicked = true;
+        session.send(new ServerboundContainerClickPacket(
+                currentMenuId,
+                currentMenuStateId,
+                EMERALD_MENU_SLOT,
+                ContainerActionType.CLICK_ITEM,
+                ClickItemAction.LEFT_CLICK,
+                null,
+                Map.of()
+        ));
 
-        scheduler.schedule(() -> {
-            if (!running || session == null || stage != Stage.WAITING_MENU) {
-                return;
-            }
-
-            session.send(new ServerboundUseItemPacket(Hand.MAIN_HAND, sequence++, 0.0f, 0.0f));
-            timeoutAfter(20_000L, Stage.WAITING_MENU,
-                    () -> fail("The compass was used, but the selector menu did not open."));
-        }, 350L, TimeUnit.MILLISECONDS);
-    }
-
-    private void clickEmeraldIfPresent() {
-        if (session == null || emeraldClicked || emeraldItemId < 0 || currentMenuId < 0) {
-            return;
-        }
-
-        for (Map.Entry<Integer, ItemStack> entry : menuItems.entrySet()) {
-            if (isItem(entry.getValue(), emeraldItemId)) {
-                session.send(new ServerboundContainerClickPacket(
-                        currentMenuId,
-                        currentMenuStateId,
-                        entry.getKey(),
-                        ContainerActionType.CLICK_ITEM,
-                        ClickItemAction.LEFT_CLICK,
-                        null,
-                        Map.of()
-                ));
-
-                emeraldClicked = true;
-                stage = Stage.WAITING_ENTRY;
-                status.accept("Emerald option selected. Waiting for the destination server.");
-                timeoutAfter(18_000L, Stage.WAITING_ENTRY, this::markEntered);
-                return;
-            }
-        }
+        stage = Stage.WAITING_ENTRY;
+        status.accept("Clicked fixed selector slot 39 (row 5, column 4). Waiting for entry.");
+        timeoutAfter(ENTRY_TIMEOUT_MS, Stage.WAITING_ENTRY, this::markEntered);
     }
 
     private void markEntered() {
@@ -446,17 +406,14 @@ public final class AltCycleManager {
     private void resetAccountState() {
         cancelStageTimeout();
         stage = Stage.CONNECTING;
-        compassItemId = -1;
-        emeraldItemId = -1;
         currentMenuId = -1;
         currentMenuStateId = 0;
         sequence = 0;
         loginSeen = false;
-        compassUsed = false;
-        emeraldClicked = false;
+        itemUsed = false;
+        menuSlotClicked = false;
         entryDetected = false;
         tpaSent = false;
-        menuItems.clear();
     }
 
     private void timeoutAfter(long delayMs, Stage expectedStage, Runnable action) {
@@ -519,10 +476,6 @@ public final class AltCycleManager {
         } catch (IOException exception) {
             status.accept("Could not save username history: " + safeMessage(exception));
         }
-    }
-
-    private static boolean isItem(ItemStack item, int expectedId) {
-        return item != null && item.getAmount() > 0 && item.getId() == expectedId;
     }
 
     private static boolean isAlreadyRegistered(String message) {
