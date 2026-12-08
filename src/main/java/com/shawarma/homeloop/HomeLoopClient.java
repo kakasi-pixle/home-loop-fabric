@@ -17,7 +17,8 @@ import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 public final class HomeLoopClient implements ClientModInitializer {
-    private static final long HOME_REPEAT_DELAY_MS = 6_000L;
+    private static final long MENU_CLOSE_DELAY_MS = 500L;
+    private static final long HOME_REPEAT_DELAY_MS = 7_000L;
     private static final long MENU_WAIT_WARNING_MS = 15_000L;
     private static final String HOME_COMMAND = "home";
 
@@ -69,7 +70,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         if (!enabled) {
             state = CycleState.IDLE;
-            message(client, "تم إيقاف التكرار.");
+            message(client, "Automation stopped.");
             return;
         }
 
@@ -82,7 +83,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (client.player == null || client.player.networkHandler == null) {
             enabled = false;
             state = CycleState.IDLE;
-            message(client, "تعذر إرسال /home: اتصال اللاعب غير جاهز.");
+            message(client, "Could not send /home: player connection is not ready.");
             return;
         }
 
@@ -91,7 +92,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         waitingStartedAt = System.currentTimeMillis();
         menuWarningShown = false;
         bedWarningShown = false;
-        message(client, "تم إرسال /home. في انتظار القائمة والسرير...");
+        message(client, "Sent /home. Waiting for the menu and a bed...");
     }
 
     private static void tickAutomation(MinecraftClient client) {
@@ -121,7 +122,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
             if (!menuWarningShown && now - waitingStartedAt >= MENU_WAIT_WARNING_MS) {
                 menuWarningShown = true;
-                message(client, "لسه القائمة مفتحتش. مستني ظهور قائمة /home...");
+                message(client, "The menu has not opened yet. Waiting for the /home menu...");
             }
             return;
         }
@@ -134,7 +135,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (bedSlot == null) {
             if (!bedWarningShown) {
                 bedWarningShown = true;
-                message(client, "القائمة اتفتحت لكن مفيش سرير ظاهر في خاناتها. هفضل أبحث...");
+                message(client, "The menu opened, but no bed was found. Searching the menu...");
             }
             return;
         }
@@ -149,10 +150,15 @@ public final class HomeLoopClient implements ClientModInitializer {
         );
 
         state = CycleState.CLOSE_MENU;
-        message(client, "تم الضغط على السرير. جاري إغلاق القائمة...");
+        stateDeadline = now + MENU_CLOSE_DELAY_MS;
+        message(client, "Bed clicked. Closing the menu in 0.5 seconds...");
     }
 
     private static void closeMenu(MinecraftClient client, long now) {
+        if (now < stateDeadline) {
+            return;
+        }
+
         // The server may already have closed the menu as a result of the bed click.
         if (client.currentScreen instanceof HandledScreen<?>) {
             client.player.closeHandledScreen();
@@ -160,7 +166,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         state = CycleState.WAITING_BEFORE_HOME;
         stateDeadline = now + HOME_REPEAT_DELAY_MS;
-        message(client, "تم إغلاق القائمة. سأعيد /home بعد 6 ثوانٍ.");
+        message(client, "Menu closed. Sending /home again in 7 seconds.");
     }
 
     private static Slot findBedSlot(java.util.List<Slot> slots, boolean redOnly) {
