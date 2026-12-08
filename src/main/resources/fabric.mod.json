@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "homeloop",
+  "version": "${version}",
+  "name": "Home Loop",
+  "description": "A small client-side helper for single-player container item routines.",
+  "authors": ["Shawarma"],
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.shawarma.homeloop.HomeLoopClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
