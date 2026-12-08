@@ -126,6 +126,7 @@ public final class AltCycleManager {
     private boolean loginSeen;
     private boolean itemUsed;
     private boolean menuOpened;
+    private boolean emeraldClickReady;
     private boolean menuContentsSeen;
     private boolean menuSlotClicked;
     private boolean teleportDetected;
@@ -279,11 +280,9 @@ public final class AltCycleManager {
                 timeoutAfter(12_000L, Stage.WAITING_EMERALD_DELAY,
                         () -> fail("Selector opened, but its inventory contents were not received in time."));
 
-                scheduler.schedule(() -> {
-                    if (running && session == source && stage == Stage.WAITING_EMERALD_DELAY) {
-                        clickFixedEmeraldSlot();
-                    }
-                }, AFTER_COMPASS_DELAY_MS, TimeUnit.MILLISECONDS);
+                if (emeraldClickReady && menuContentsSeen) {
+                    clickFixedEmeraldSlot();
+                }
             }
             return;
         }
@@ -358,10 +357,23 @@ public final class AltCycleManager {
                     // ServerboundUseItemPacket performs the main-hand right-click/use action.
                     session.send(new ServerboundUseItemPacket(Hand.MAIN_HAND, sequence++, 0.0f, 0.0f));
                     stage = Stage.WAITING_MENU;
-                    status.accept("Used the item in hotbar slot 1 with right-click. Waiting for the selector.");
-                    trace("Sent main-hand use packet for hotbar slot 1.");
+                    status.accept("Used the item in hotbar slot 1 with right-click. Waiting 5 seconds before clicking slot 39.");
+                    trace("Sent main-hand use packet for hotbar slot 1. Five-second Emerald timer started.");
                     timeoutAfter(MENU_OPEN_TIMEOUT_MS, Stage.WAITING_MENU,
                             () -> fail("Right-click was sent, but no selector menu opened. Check the first hotbar item and server menu."));
+
+                    scheduler.schedule(() -> {
+                        if (!running || session == null
+                                || (stage != Stage.WAITING_MENU && stage != Stage.WAITING_EMERALD_DELAY)) {
+                            return;
+                        }
+
+                        emeraldClickReady = true;
+                        trace("Five seconds after using hotbar slot 1 have elapsed.");
+                        if (stage == Stage.WAITING_EMERALD_DELAY && menuContentsSeen) {
+                            clickFixedEmeraldSlot();
+                        }
+                    }, AFTER_COMPASS_DELAY_MS, TimeUnit.MILLISECONDS);
                 }, 350L, TimeUnit.MILLISECONDS);
             }, AFTER_REGISTER_DELAY_MS, TimeUnit.MILLISECONDS);
         }, REGISTER_DELAY_MS, TimeUnit.MILLISECONDS);
@@ -405,6 +417,11 @@ public final class AltCycleManager {
 
         if (currentMenuSlotCount <= EMERALD_MENU_SLOT) {
             fail("Selector inventory has only " + currentMenuSlotCount + " slots. Fixed slot 39 does not exist.");
+            return;
+        }
+
+        if (emeraldClickReady) {
+            clickFixedEmeraldSlot();
         }
     }
 
@@ -416,12 +433,8 @@ public final class AltCycleManager {
     }
 
     private void clickFixedEmeraldSlot() {
-        if (!running || session == null || menuSlotClicked || currentMenuId < 0) {
-            return;
-        }
-
-        if (!menuContentsSeen) {
-            fail("The selector opened, but no full inventory packet arrived during the 5-second wait. Slot 39 was not clicked.");
+        if (!running || session == null || menuSlotClicked || currentMenuId < 0
+                || !emeraldClickReady || !menuContentsSeen) {
             return;
         }
 
@@ -623,6 +636,7 @@ public final class AltCycleManager {
         loginSeen = false;
         itemUsed = false;
         menuOpened = false;
+        emeraldClickReady = false;
         menuContentsSeen = false;
         menuSlotClicked = false;
         teleportDetected = false;
