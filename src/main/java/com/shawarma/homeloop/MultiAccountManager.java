@@ -220,7 +220,7 @@ public final class MultiAccountManager {
         if (closed) return;
         String safeUsername = normalizeUsername(username);
         int safeCompassSlot = Math.max(1, Math.min(9, compassHotbarSlot));
-        int safeEmeraldSlot = Math.max(0, Math.min(127, emeraldMenuSlot));
+        int safeEmeraldSlot = Math.max(-1, Math.min(127, emeraldMenuSlot));
         if (safeUsername == null) {
             notifyStatus("اختار حسابًا صحيحًا.");
             return;
@@ -529,8 +529,29 @@ public final class MultiAccountManager {
         if (account.joinState == JoinState.WAITING_FOR_CONTENT
                 && packet.getContainerId() == account.joinContainerId) {
             account.joinStateId = packet.getStateId();
-            account.joinMenuSlots = packet.getItems() == null ? 0 : packet.getItems().length;
-            if (account.joinEmeraldSlot >= account.joinMenuSlots) {
+            org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack[] selectorItems = packet.getItems();
+            account.joinMenuSlots = selectorItems == null ? 0 : selectorItems.length;
+
+            if (account.joinEmeraldSlot == -1) {
+                int emeraldItemId = Registries.ITEM.getRawId(Items.EMERALD);
+                int detectedSlot = -1;
+                if (selectorItems != null) {
+                    for (int i = 0; i < selectorItems.length; i++) {
+                        if (selectorItems[i] != null && selectorItems[i].getId() == emeraldItemId) {
+                            detectedSlot = i;
+                            break;
+                        }
+                    }
+                }
+                if (detectedSlot < 0) {
+                    stopJoinFlow(account, "لم أجد Emerald في القائمة تلقائيًا. اكتب رقم الخانة يدويًا في إعدادات الحساب.");
+                    return;
+                }
+                account.joinEmeraldSlot = detectedSlot;
+                trace(account, "AUTO-DETECTED EMERALD MENU SLOT: " + detectedSlot);
+            }
+
+            if (account.joinMenuSlots == 0 || account.joinEmeraldSlot >= account.joinMenuSlots) {
                 stopJoinFlow(account, "الخانة المختارة خارج القائمة. القائمة بها "
                         + account.joinMenuSlots + " خانة فقط.");
                 return;
