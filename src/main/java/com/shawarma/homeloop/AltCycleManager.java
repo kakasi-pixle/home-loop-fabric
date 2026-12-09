@@ -26,6 +26,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.play
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetContentPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenScreenPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.title.ClientboundSetActionBarTextPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatCommandPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClickPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
@@ -59,9 +60,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public final class AltCycleManager {
-    private static final String REGISTRATION_COMMAND = "reg kilo kilo";
+    private static final String REGISTRATION_COMMAND = "/reg kilo kilo";
     private static final String TPA_COMMAND = "/tpa mr_nelo";
-    private static final String TPA_PACKET_COMMAND = stripLeadingSlash(TPA_COMMAND);
     private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
     private static final String USERNAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -283,6 +283,11 @@ public final class AltCycleManager {
             return;
         }
 
+        if (packet instanceof ClientboundSetActionBarTextPacket actionBarPacket) {
+            handleActionBar(actionBarPacket);
+            return;
+        }
+
         if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
             if (stage == Stage.WAITING_MENU) {
                 currentMenuId = openScreenPacket.getContainerId();
@@ -355,7 +360,7 @@ public final class AltCycleManager {
                 return;
             }
 
-            session.send(new ServerboundChatCommandPacket(REGISTRATION_COMMAND));
+            sendChatCommand(session, REGISTRATION_COMMAND);
             stage = Stage.WAITING_COMPASS;
             status.accept("Registration command sent. Waiting 7 seconds before using hotbar slot 1.");
             trace("Sent /reg kilo kilo. Seven-second wait started.");
@@ -415,6 +420,20 @@ public final class AltCycleManager {
                 ? packet.getContent()
                 : PLAIN_TEXT.serialize(packet.getUnsignedContent());
         handleServerMessage(message);
+    }
+
+    private void handleActionBar(ClientboundSetActionBarTextPacket packet) {
+        String message = PLAIN_TEXT.serialize(packet.getText()).trim();
+        if (message.isEmpty()) {
+            return;
+        }
+
+        trace("SERVER ACTION BAR: " + message);
+        String lowerMessage = message.toLowerCase(Locale.ROOT);
+        if (stage == Stage.WAITING_TPA && menuSlotClicked && !tpaSent
+                && isSpawnConfirmation(lowerMessage)) {
+            markEntered("action bar: " + message);
+        }
     }
 
     private void handleServerMessage(String rawMessage) {
@@ -537,12 +556,11 @@ public final class AltCycleManager {
         try {
             // Keep the slash in the human-facing command, but omit it from the
             // wire payload as required by Minecraft's chat_command packet.
-            trace("OUTGOING COMMAND: " + TPA_COMMAND + " [protocol payload: " + TPA_PACKET_COMMAND + "]");
-            selectedSession.send(new ServerboundChatCommandPacket(TPA_PACKET_COMMAND));
+            sendChatCommand(selectedSession, TPA_COMMAND);
             tpaSent = true;
 
-            String sent = "Queued /tpa mr_nelo for " + currentUsername
-                    + ". Keeping this test account connected for 15 seconds to capture the server response.";
+            String sent = "Sent " + TPA_COMMAND + " from account " + currentUsername
+                    + ". Keeping this account connected for 15 seconds to capture the server response.";
             status.accept(sent);
             trace(sent);
 
@@ -832,12 +850,31 @@ public final class AltCycleManager {
                 || message.contains("please register");
     }
 
+    private void sendChatCommand(ClientSession targetSession, String command) {
+        String normalized = stripLeadingSlash(command);
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("Chat command cannot be empty.");
+        }
+
+        trace("OUTGOING COMMAND: " + command + " [protocol payload: " + normalized + "]");
+        targetSession.send(new ServerboundChatCommandPacket(normalized));
+    }
+
     private static String stripLeadingSlash(String command) {
         String normalized = command == null ? "" : command.trim();
         while (normalized.startsWith("/")) {
             normalized = normalized.substring(1);
         }
         return normalized;
+    }
+
+    private static boolean isSpawnConfirmation(String message) {
+        return message.startsWith("spawned")
+                || message.contains("spawned.")
+                || message.contains("you spawned")
+                || message.contains("spawned at")
+                || message.contains("spawn successful")
+                || message.contains("spawn complete");
     }
 
     private static boolean isTpaResponseMessage(String message) {
