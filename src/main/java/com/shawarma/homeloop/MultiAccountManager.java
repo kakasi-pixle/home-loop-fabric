@@ -200,14 +200,33 @@ public final class MultiAccountManager {
             }
 
             maxConnections = safeLimit;
+            long now = System.currentTimeMillis();
+            long restartAt = now + RECONNECT_COOLDOWN_MS;
+
             for (String username : requested) {
-                stopInternal(accounts.get(username), "Restart requested.");
+                AccountSession account = accounts.get(username);
+                if (account == null) continue;
+                restartAt = Math.max(restartAt, account.nextConnectAllowedAt);
+                stopInternal(account, "Restart requested; waiting for the previous server session to close.");
             }
+
+            long delay = Math.max(1_000L, restartAt - now);
+            for (String username : requested) {
+                AccountSession account = accounts.get(username);
+                if (account != null) {
+                    account.nextConnectAllowedAt = Math.max(account.nextConnectAllowedAt, restartAt);
+                    account.lastMessage = "إعادة التشغيل بعد " + ((delay + 999L) / 1000L)
+                            + " ثانية لتجنب جلسة دخول مكررة.";
+                    account.updatedAt = now;
+                }
+            }
+
+            notifyStatus("تم إيقاف الجلسة القديمة. إعادة التشغيل بعد " + ((delay + 999L) / 1000L) + " ثانية.");
             scheduler.schedule(() -> {
                 if (!closed) {
                     startSelectedInternal(requested, address);
                 }
-            }, 1_200L, TimeUnit.MILLISECONDS);
+            }, delay, TimeUnit.MILLISECONDS);
         });
     }
 
