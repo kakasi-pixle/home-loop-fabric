@@ -338,7 +338,7 @@ public final class MultiAccountManager {
     public String status(String username) {
         AccountSession account = accounts.get(username);
         if (account == null) return "غير معروف";
-        if (isPrimarySessionAccount(username) && !account.isActive()) {
+        if (isPrimarySessionAccount(username)) {
             return "متصل في نافذة Minecraft الرئيسية";
         }
         String value = account.state;
@@ -350,7 +350,7 @@ public final class MultiAccountManager {
     public String shortStatus(String username) {
         AccountSession account = accounts.get(username);
         if (account == null) return "—";
-        if (isPrimarySessionAccount(username) && !account.isActive()) return "MAIN";
+        if (isPrimarySessionAccount(username)) return "MAIN";
         if ("Online".equals(account.state)) {
             if (account.joinState != JoinState.OFF) return "JOIN";
             return account.homeState == HomeState.OFF ? "ONLINE" : "HOME";
@@ -403,12 +403,17 @@ public final class MultiAccountManager {
 
         for (String username : requested) {
             AccountSession account = accounts.get(username);
-            if (account == null || account.isActive()) continue;
+            if (account == null) continue;
 
             if (isPrimarySessionAccount(username)) {
                 primarySkipped++;
+                if (account.connection != null || account.isActive()) {
+                    stopInternal(account, "Same username is active in the main Minecraft window.");
+                }
                 continue;
             }
+
+            if (account.isActive()) continue;
             if (active >= maxConnections) break;
 
             if (now < account.nextConnectAllowedAt) {
