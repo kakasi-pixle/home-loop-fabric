@@ -142,8 +142,6 @@ public final class AltCycleManager {
     private boolean tpaSent;
     private boolean tpaResponseSeen;
     private int tpaAttemptsSent;
-    private boolean destinationRespawnSeen;
-    private boolean destinationPositionSeen;
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
@@ -190,6 +188,7 @@ public final class AltCycleManager {
             }
 
             completedInBatch = 0;
+            trace("=== Alt Manager build 1.1.9 ===");
             status.accept("Alt cycle started for " + host + ":" + port + ".");
             trace("Alt cycle started for " + host + ":" + port + ".");
             connectNext();
@@ -327,22 +326,14 @@ public final class AltCycleManager {
 
         if (packet instanceof ClientboundRespawnPacket) {
             if (stage == Stage.WAITING_TPA && menuSlotClicked) {
-                destinationRespawnSeen = true;
-                trace("Respawn packet received after selector click.");
-                if (destinationPositionSeen) {
-                    markEntered("destination respawn and position packets");
-                }
+                trace("Respawn packet received after selector click; not treating it alone as game-mode entry.");
             }
             return;
         }
 
         if (packet instanceof ClientboundPlayerPositionPacket) {
             if (stage == Stage.WAITING_TPA && menuSlotClicked) {
-                destinationPositionSeen = true;
-                trace("Player position update received after selector click.");
-                if (destinationRespawnSeen) {
-                    markEntered("destination respawn and position packets");
-                }
+                trace("Player position update received after selector click; it may belong to the server queue, so it is not an entry signal.");
             }
         }
     }
@@ -434,6 +425,13 @@ public final class AltCycleManager {
 
         trace("SERVER ACTION BAR: " + message);
         String lowerMessage = message.toLowerCase(Locale.ROOT);
+
+        if (tpaSent && isTpaResponseMessage(lowerMessage)) {
+            tpaResponseSeen = true;
+            status.accept("Server TPA response (Action Bar): " + message);
+            trace("TPA RESPONSE DETECTED IN ACTION BAR: " + message);
+        }
+
         if (stage == Stage.WAITING_TPA && menuSlotClicked && !tpaSent
                 && isSpawnConfirmation(lowerMessage)) {
             markEntered("action bar: " + message);
@@ -763,8 +761,6 @@ public final class AltCycleManager {
         tpaSent = false;
         tpaResponseSeen = false;
         tpaAttemptsSent = 0;
-        destinationRespawnSeen = false;
-        destinationPositionSeen = false;
     }
 
     private void timeoutAfter(long delayMs, Stage expectedStage, Runnable action) {
@@ -916,21 +912,10 @@ public final class AltCycleManager {
 
     private boolean isEntryMessage(String message) {
         String username = currentUsername == null ? "" : currentUsername.toLowerCase(Locale.ROOT);
-        return message.startsWith("spawned")
-                || message.contains("you spawned")
-                || message.contains("spawned at")
-                || message.contains("teleported you to")
-                || message.contains("you have been teleported")
-                || message.contains("welcome " + username + " to ")
+        return message.contains("welcome " + username + " to ")
                 || message.contains(username + " joined the game")
-                || message.contains("sending you to")
-                || message.contains("transferred you")
-                || message.contains("transfer complete")
-                || message.contains("warped you")
-                || message.contains("تم نقلك")
-                || message.contains("تم انتقالك")
-                || message.contains("تم الانتقال")
-                || message.contains("تم تحويلك");
+                || message.contains("تم دخولك إلى اللعبة")
+                || message.contains("تم دخولك الى اللعبة");
     }
 
     private static InetSocketAddress parseAddress(String value) {
