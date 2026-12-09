@@ -52,8 +52,8 @@ public final class AccountControlScreen extends Screen {
         emeraldSlotField = new TextFieldWidget(this.textRenderer,
                 left + half + 6, panelY + 68, half, 22, Text.literal("Emerald menu slot"));
         emeraldSlotField.setMaxLength(3);
-        emeraldSlotField.setText("39");
-        emeraldSlotField.setPlaceholder(Text.literal("0-127"));
+        emeraldSlotField.setText("-1");
+        emeraldSlotField.setPlaceholder(Text.literal("-1 auto, 0-127 manual"));
         addDrawableChild(emeraldSlotField);
 
         addDrawableChild(ButtonWidget.builder(Text.literal("دخول المود: Compass → Emerald"), b -> joinGame())
@@ -89,12 +89,11 @@ public final class AccountControlScreen extends Screen {
         try {
             int compassSlot = Integer.parseInt(compassSlotField.getText().trim());
             int emeraldSlot = Integer.parseInt(emeraldSlotField.getText().trim());
-            if (compassSlot < 1 || compassSlot > 9 || emeraldSlot < 0 || emeraldSlot > 127) {
+            if (compassSlot < 1 || compassSlot > 9 || emeraldSlot < -1 || emeraldSlot > 127) {
                 throw new NumberFormatException("Out of range");
             }
             manager.joinGame(username, compassSlot, emeraldSlot);
         } catch (NumberFormatException exception) {
-            manager.sendCommand(username, "");
             if (this.client != null && this.client.player != null) {
                 this.client.player.sendMessage(Text.literal("[Account Center] Compass: 1-9, Emerald menu slot: 0-127."), false);
             }
@@ -123,7 +122,7 @@ public final class AccountControlScreen extends Screen {
                 Text.literal("مكان Compass في الشريط السفلي (1-9)"),
                 panelX + 18, panelY + 54, 0xFFE5E7EB);
         context.drawTextWithShadow(this.textRenderer,
-                Text.literal("خانة Emerald داخل القائمة (تبدأ من 0)"),
+                Text.literal("خانة Emerald: -1 تلقائي أو رقم خانة يبدأ من 0"),
                 panelX + 18 + (panelWidth - 42) / 2 + 6, panelY + 54, 0xFFE5E7EB);
 
         String lastMessage = manager.lastMessage(username);
