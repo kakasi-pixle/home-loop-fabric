@@ -85,6 +85,9 @@ public final class MultiAccountManager {
     );
 
     private static final int HARD_MAX_CONNECTIONS = 10;
+    private static final long START_SPACING_MS = 5_000L;
+    private static final long RECONNECT_COOLDOWN_MS = 30_000L;
+    private static final long DUPLICATE_LOGIN_COOLDOWN_MS = 60_000L;
     private static final long HOME_RETRY_MS = 3_000L;
     private static final long HOME_REPEAT_MS = 8_000L;
     private static final long MENU_CLOSE_DELAY_MS = 500L;
@@ -126,6 +129,8 @@ public final class MultiAccountManager {
     private final Consumer<String> statusConsumer;
     private final Path debugFile;
     private volatile int maxConnections = HARD_MAX_CONNECTIONS;
+    private volatile String primarySessionUsername = "";
+    private long nextStartSlotAt;
     private volatile boolean closed;
 
     public MultiAccountManager(Path configDirectory, Consumer<String> statusConsumer) {
@@ -135,6 +140,23 @@ public final class MultiAccountManager {
             accounts.put(username, new AccountSession(username));
         }
         scheduler.scheduleAtFixedRate(this::tickHomeLoops, 250L, 250L, TimeUnit.MILLISECONDS);
+    }
+
+    public void updatePrimarySessionUsername(String username) {
+        String nextUsername = username == null ? "" : username.trim();
+        String previous = primarySessionUsername;
+        if (previous.equalsIgnoreCase(nextUsername)) return;
+        primarySessionUsername = nextUsername;
+
+        if (!nextUsername.isBlank()) {
+            scheduler.execute(() -> {
+                AccountSession account = accounts.get(nextUsername);
+                if (account != null && account.connection != null) {
+                    stopInternal(account, "Same username is now active in the main Minecraft window.");
+                    notifyStatus(nextUsername + " مستخدم بالفعل في نافذة Minecraft الرئيسية؛ تم منع اتصال مكرر.");
+                }
+            });
+        }
     }
 
     public void startSelected(Collection<String> selected, String serverAddress, int limit) {
@@ -279,8 +301,12 @@ public final class MultiAccountManager {
         scheduler.execute(() -> {
             AccountSession account = accounts.get(safeUsername);
             if (account == null) return;
+            if (isPrimarySessionAccount(safeUsername)) {
+                notifyStatus(safeUsername + " متصل في نافذة Minecraft الرئيسية. استخدم زر Home Loop للتحكم في الحساب الحالي.");
+                return;
+            }
             if (!account.loggedIn || account.connection == null || !account.connection.isConnected()) {
-                notifyStatus(safeUsername + " لازم يكون Online قبل تشغيل Home Loop.");
+                notifyStatus(safeUsername + " مش متصل في اتصال الخلفية حاليًا. الحالة: " + account.state);
                 return;
             }
 
@@ -312,6 +338,9 @@ public final class MultiAccountManager {
     public String status(String username) {
         AccountSession account = accounts.get(username);
         if (account == null) return "غير معروف";
+        if (isPrimarySessionAccount(username) && !account.isActive()) {
+            return "متصل في نافذة Minecraft الرئيسية";
+        }
         String value = account.state;
         if (account.homeState != HomeState.OFF) value += " · HOME";
         if (account.joinState != JoinState.OFF) value += " · JOIN";
@@ -321,6 +350,7 @@ public final class MultiAccountManager {
     public String shortStatus(String username) {
         AccountSession account = accounts.get(username);
         if (account == null) return "—";
+        if (isPrimarySessionAccount(username) && !account.isActive()) return "MAIN";
         if ("Online".equals(account.state)) {
             if (account.joinState != JoinState.OFF) return "JOIN";
             return account.homeState == HomeState.OFF ? "ONLINE" : "HOME";
@@ -366,32 +396,102 @@ public final class MultiAccountManager {
 
     private void startSelectedInternal(List<String> requested, InetSocketAddress address) {
         int active = activeCount();
-        int started = 0;
+        int queued = 0;
+        int primarySkipped = 0;
+        int cooldownSkipped = 0;
+        long now = System.currentTimeMillis();
+
         for (String username : requested) {
-            if (active >= maxConnections) break;
             AccountSession account = accounts.get(username);
             if (account == null || account.isActive()) continue;
-            startOne(account, address);
+
+            if (isPrimarySessionAccount(username)) {
+                primarySkipped++;
+                continue;
+            }
+            if (active >= maxConnections) break;
+
+            if (now < account.nextConnectAllowedAt) {
+                cooldownSkipped++;
+                continue;
+            }
+
+            long startAt = Math.max(now, nextStartSlotAt);
+            long delay = Math.max(0L, startAt - now);
+            nextStartSlotAt = startAt + START_SPACING_MS;
+
+            account.state = "Queued";
+            account.lastMessage = delay == 0L
+                    ? "جارٍ بدء الاتصال..."
+                    : "في قائمة الاتصال؛ بدء بعد " + (delay / 1000L) + " ثانية.";
+            account.updatedAt = now;
+
+            scheduler.schedule(() -> startQueuedAccount(account, address), delay, TimeUnit.MILLISECONDS);
             active++;
-            started++;
+            queued++;
         }
 
-        if (started == 0) {
-            notifyStatus("لم يتم تشغيل حساب جديد. المتصل حاليًا " + active + "/" + maxConnections
-                    + " أو لم تختر حسابات جديدة.");
+        if (queued == 0) {
+            StringBuilder reason = new StringBuilder("لم يتم بدء اتصال جديد. المتصل/في الانتظار ")
+                    .append(active).append("/").append(maxConnections).append(".");
+            if (primarySkipped > 0) {
+                reason.append(" ").append(primarySkipped)
+                        .append(" حساب مستخدم بالفعل في نافذة Minecraft الرئيسية؛ استخدم Home Loop المحلي له.");
+            }
+            if (cooldownSkipped > 0) {
+                reason.append(" ").append(cooldownSkipped)
+                        .append(" حساب في مهلة أمان قبل إعادة المحاولة.");
+            }
+            notifyStatus(reason.toString());
         } else {
-            notifyStatus("بدأ الاتصال بـ " + started + " حساب/حسابات. الحد الحالي " + maxConnections + ".");
+            notifyStatus("تمت جدولة " + queued + " حسابات بفاصل 5 ثوانٍ بين كل محاولة. الحد الحالي "
+                    + maxConnections + ".");
         }
     }
 
+    private void startQueuedAccount(AccountSession account, InetSocketAddress address) {
+        if (closed || account == null || !"Queued".equals(account.state)) return;
+
+        if (isPrimarySessionAccount(account.username)) {
+            account.state = "Stopped";
+            account.lastMessage = "الحساب مستخدم في نافذة Minecraft الرئيسية؛ تم إلغاء الاتصال المكرر.";
+            account.updatedAt = System.currentTimeMillis();
+            notifyStatus(account.username + " موجود بالفعل في نافذة اللعبة؛ لن يتم تسجيل دخوله مرتين.");
+            return;
+        }
+
+        long remaining = account.nextConnectAllowedAt - System.currentTimeMillis();
+        if (remaining > 0L) {
+            account.state = "Disconnected";
+            account.lastMessage = "مهلة إعادة الاتصال: " + ((remaining + 999L) / 1000L) + " ثانية.";
+            account.updatedAt = System.currentTimeMillis();
+            notifyStatus(account.username + ": " + account.lastMessage);
+            return;
+        }
+
+        startOne(account, address);
+    }
+
+    private boolean isPrimarySessionAccount(String username) {
+        String primary = primarySessionUsername;
+        return username != null && !primary.isBlank() && username.equalsIgnoreCase(primary);
+    }
+
     private void startOne(AccountSession account, InetSocketAddress address) {
-        stopInternal(account, "Replacing previous connection.");
+        if (account.connection != null && account.connection.isConnected()) {
+            account.state = account.loggedIn ? "Online" : "Connecting";
+            return;
+        }
+        if (account.connection != null) {
+            stopInternal(account, "Replacing previous inactive connection.");
+        }
         account.state = "Connecting";
         account.lastMessage = "جارٍ الاتصال بـ " + address.getHostString() + ":" + address.getPort();
         account.homeState = HomeState.OFF;
         account.loggedIn = false;
         account.homeRetries = 0;
         account.updatedAt = System.currentTimeMillis();
+        account.nextConnectAttemptAt = account.updatedAt;
         trace(account, "CONNECTING to " + address);
 
         try {
@@ -425,10 +525,17 @@ public final class MultiAccountManager {
                             account.joinContainerId = -1;
                             account.joinDeadline = 0L;
                             account.state = "Disconnected";
-                            account.lastMessage = "Disconnected: " + plainReason(event.getReason());
+                            String disconnectReason = plainReason(event.getReason());
+                            long cooldown = isDuplicateLoginReason(disconnectReason)
+                                    ? DUPLICATE_LOGIN_COOLDOWN_MS
+                                    : RECONNECT_COOLDOWN_MS;
+                            account.nextConnectAllowedAt = System.currentTimeMillis() + cooldown;
+                            account.lastMessage = "Disconnected: " + disconnectReason
+                                    + " | إعادة المحاولة بعد " + (cooldown / 1000L) + " ثانية.";
                             account.updatedAt = System.currentTimeMillis();
                             trace(account, account.lastMessage);
-                            notifyStatus(account.username + " اتفصل من السيرفر: " + plainReason(event.getReason()));
+                            notifyStatus(account.username + " اتفصل: " + disconnectReason
+                                    + ". تم إيقاف إعادة المحاولة لمدة " + (cooldown / 1000L) + " ثانية.");
                         }
                     });
                 }
@@ -437,7 +544,8 @@ public final class MultiAccountManager {
             scheduler.schedule(() -> {
                 if (account.connection == nextSession && !account.loggedIn && "Connecting".equals(account.state)) {
                     account.state = "Error";
-                    account.lastMessage = "انتهت مهلة الاتصال قبل تسجيل الدخول.";
+                    account.nextConnectAllowedAt = System.currentTimeMillis() + RECONNECT_COOLDOWN_MS;
+                    account.lastMessage = "انتهت مهلة الاتصال قبل تسجيل الدخول. إعادة المحاولة بعد 30 ثانية.";
                     trace(account, account.lastMessage);
                     nextSession.disconnect(Component.text("Login timeout."));
                     account.connection = null;
@@ -448,7 +556,8 @@ public final class MultiAccountManager {
         } catch (Exception exception) {
             account.connection = null;
             account.state = "Error";
-            account.lastMessage = "فشل الاتصال: " + safeMessage(exception);
+            account.nextConnectAllowedAt = System.currentTimeMillis() + RECONNECT_COOLDOWN_MS;
+            account.lastMessage = "فشل الاتصال: " + safeMessage(exception) + " (مهلة إعادة المحاولة 30 ثانية)";
             account.updatedAt = System.currentTimeMillis();
             trace(account, account.lastMessage);
         }
@@ -880,6 +989,14 @@ public final class MultiAccountManager {
         statusConsumer.accept(message);
     }
 
+    private static boolean isDuplicateLoginReason(String reason) {
+        if (reason == null) return false;
+        String lower = reason.toLowerCase(Locale.ROOT);
+        return lower.contains("already logged on")
+                || lower.contains("already logged in")
+                || lower.contains("logged on to this server");
+    }
+
     private static int clampLimit(int limit) {
         return Math.max(1, Math.min(HARD_MAX_CONNECTIONS, limit));
     }
@@ -986,6 +1103,8 @@ public final class MultiAccountManager {
         private volatile long homeMenuOpenedAt;
         private volatile boolean homeItemsSeen;
         private volatile long updatedAt;
+        private volatile long nextConnectAttemptAt;
+        private volatile long nextConnectAllowedAt;
 
         private AccountSession(String username) {
             this.username = username;
@@ -996,7 +1115,7 @@ public final class MultiAccountManager {
         }
 
         private boolean isActive() {
-            return "Connecting".equals(state) || "Online".equals(state);
+            return "Queued".equals(state) || "Connecting".equals(state) || "Online".equals(state);
         }
     }
 }

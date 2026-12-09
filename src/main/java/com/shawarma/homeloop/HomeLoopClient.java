@@ -81,6 +81,10 @@ public final class HomeLoopClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> accountManager.shutdown());
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (accountManager != null) {
+                accountManager.updatePrimarySessionUsername(client.getSession().getUsername());
+            }
+
             while (toggleKey.wasPressed()) {
                 toggleAutomation(client);
             }
@@ -128,6 +132,26 @@ public final class HomeLoopClient implements ClientModInitializer {
         }
 
         client.setScreen(new AccountManagerScreen(accountManager, server.address));
+    }
+
+    static boolean isHomeLoopEnabledForAccount(MinecraftClient client, MultiAccountManager manager, String username) {
+        if (client != null && client.getSession().getUsername().equalsIgnoreCase(username)) {
+            return enabled;
+        }
+        return manager.isHomeLoopEnabled(username);
+    }
+
+    static void toggleHomeLoopForAccount(MinecraftClient client, MultiAccountManager manager, String username) {
+        if (client != null && client.getSession().getUsername().equalsIgnoreCase(username)) {
+            if (client.player == null || client.world == null) {
+                message(client, "الحساب الأساسي غير متصل حاليًا.");
+                return;
+            }
+            manager.stopSelected(java.util.Set.of(username));
+            toggleAutomation(client);
+            return;
+        }
+        manager.toggleHomeLoop(username);
     }
 
     private static void toggleAutomation(MinecraftClient client) {

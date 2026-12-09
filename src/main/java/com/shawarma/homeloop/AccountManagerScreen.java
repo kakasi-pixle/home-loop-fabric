@@ -105,7 +105,7 @@ public final class AccountManagerScreen extends Screen {
 
         int splitWidth = (panelWidth - 30) / 2;
         homeLoopButton = ButtonWidget.builder(homeLoopLabel(), b -> {
-            manager.toggleHomeLoop(focusedAccount);
+            HomeLoopClient.toggleHomeLoopForAccount(this.client, manager, focusedAccount);
             updateHomeLoopButton();
         }).dimensions(panelX + 12, panelY + 254, splitWidth, 22).build();
         addDrawableChild(homeLoopButton);
@@ -142,7 +142,7 @@ public final class AccountManagerScreen extends Screen {
     }
 
     private Text homeLoopLabel() {
-        return Text.literal((manager.isHomeLoopEnabled(focusedAccount) ? "إيقاف" : "تشغيل")
+        return Text.literal((HomeLoopClient.isHomeLoopEnabledForAccount(this.client, manager, focusedAccount) ? "إيقاف" : "تشغيل")
                 + " Home Loop · " + focusedAccount);
     }
 

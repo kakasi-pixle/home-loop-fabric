@@ -70,7 +70,7 @@ public final class AccountControlScreen extends Screen {
 
         int third = (panelWidth - 48) / 3;
         addDrawableChild(ButtonWidget.builder(Text.literal("Home Loop"), b -> {
-            manager.toggleHomeLoop(username);
+            HomeLoopClient.toggleHomeLoopForAccount(this.client, manager, username);
         }).dimensions(left, panelY + 171, third, 23).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("إعادة تشغيل"), b -> {
