@@ -419,6 +419,9 @@ public final class MultiAccountManager {
                             account.connection = null;
                             account.loggedIn = false;
                             account.homeState = HomeState.OFF;
+                            account.joinState = JoinState.OFF;
+                            account.joinContainerId = -1;
+                            account.joinDeadline = 0L;
                             account.state = "Disconnected";
                             account.lastMessage = "Disconnected: " + plainReason(event.getReason());
                             account.updatedAt = System.currentTimeMillis();
