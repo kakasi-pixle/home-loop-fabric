@@ -17,6 +17,9 @@ import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
+import org.geysermc.mcprotocollib.protocol.data.game.command.CommandNode;
+import org.geysermc.mcprotocollib.protocol.data.game.command.CommandType;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundCommandsPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket;
@@ -52,6 +55,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -79,6 +83,7 @@ public final class AltCycleManager {
     private static final long TPA_REPEAT_INTERVAL_MS = 8_000L;
     private static final long TPA_FINAL_WAIT_MS = 10_000L;
     private static final int MAX_TPA_ATTEMPTS = 3;
+    private static final long TPA_REJECTED_WAIT_MS = 10_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
     private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
@@ -141,7 +146,14 @@ public final class AltCycleManager {
     private boolean teleportDetected;
     private boolean tpaSent;
     private boolean tpaResponseSeen;
+    private boolean tpaCommandTreeSeen;
+    private boolean tpaCommandListed;
+    private boolean tpaCommandRejected;
     private int tpaAttemptsSent;
+    private String lastTpaResponse = "";
+    private String lastTpaResponseSource = "";
+    private ScheduledFuture<?> tpaRetryFuture;
+    private ScheduledFuture<?> tpaFinishFuture;
 
     public AltCycleManager(Path configDirectory, Consumer<String> status) {
         this.status = status;
@@ -291,6 +303,11 @@ public final class AltCycleManager {
             return;
         }
 
+        if (packet instanceof ClientboundCommandsPacket commandsPacket) {
+            handleCommands(commandsPacket);
+            return;
+        }
+
         if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
             if (stage == Stage.WAITING_MENU) {
                 currentMenuId = openScreenPacket.getContainerId();
@@ -427,15 +444,92 @@ public final class AltCycleManager {
         String lowerMessage = message.toLowerCase(Locale.ROOT);
 
         if (tpaSent && isTpaResponseMessage(lowerMessage)) {
-            tpaResponseSeen = true;
-            status.accept("Server TPA response (Action Bar): " + message);
-            trace("TPA RESPONSE DETECTED IN ACTION BAR: " + message);
+            reportTpaResponse("Action Bar", message, lowerMessage);
         }
 
         if (stage == Stage.WAITING_TPA && menuSlotClicked && !tpaSent
                 && isSpawnConfirmation(lowerMessage)) {
             markEntered("action bar: " + message);
         }
+    }
+
+    private void handleCommands(ClientboundCommandsPacket packet) {
+        CommandNode[] nodes = packet.getNodes();
+        int rootIndex = packet.getFirstNodeIndex();
+        if (nodes == null || rootIndex < 0 || rootIndex >= nodes.length || nodes[rootIndex] == null) {
+            trace("SERVER COMMAND TREE: invalid root node received.");
+            return;
+        }
+
+        Set<String> rootCommands = new TreeSet<>();
+        for (int childIndex : nodes[rootIndex].getChildIndices()) {
+            if (childIndex < 0 || childIndex >= nodes.length) {
+                continue;
+            }
+
+            CommandNode child = nodes[childIndex];
+            if (child != null && child.getType() == CommandType.LITERAL
+                    && child.getName() != null && !child.getName().isBlank()) {
+                rootCommands.add(child.getName().toLowerCase(Locale.ROOT));
+            }
+        }
+
+        tpaCommandTreeSeen = true;
+        tpaCommandListed = rootCommands.contains("tpa");
+        String availability = tpaCommandListed ? "AVAILABLE" : "NOT LISTED";
+        String commandTreeLine = "SERVER COMMAND TREE: /tpa " + availability
+                + "; top-level commands=" + String.join(", ", rootCommands);
+        trace(commandTreeLine);
+
+        if (stage == Stage.WAITING_TPA && !tpaCommandListed) {
+            status.accept("Server command list does not show /tpa for this account/game mode.");
+        }
+    }
+
+    private void reportTpaResponse(String source, String fullMessage, String lowerMessage) {
+        String response = fullMessage == null ? "" : fullMessage.trim();
+        if (response.isEmpty()) {
+            return;
+        }
+
+        tpaResponseSeen = true;
+        lastTpaResponse = response;
+        lastTpaResponseSource = source;
+
+        String commandLine = "COMMAND SENT: " + TPA_COMMAND;
+        String responseLine = "FULL SERVER RESPONSE (" + source + "): " + response;
+        status.accept(commandLine);
+        status.accept(responseLine);
+        trace("TPA SERVER RESPONSE: command=[" + TPA_COMMAND + "] source=[" + source
+                + "] full_message=[" + response + "]");
+
+        if (isUnknownCommandMessage(lowerMessage)) {
+            tpaCommandRejected = true;
+            if (tpaRetryFuture != null) {
+                tpaRetryFuture.cancel(false);
+                tpaRetryFuture = null;
+            }
+
+            status.accept("The server does not recognize " + TPA_COMMAND
+                    + ". Remaining automatic TPA repeats have been stopped.");
+            trace("TPA RETRIES STOPPED: server returned an unknown-command error for " + TPA_COMMAND);
+
+            if (tpaAttemptsSent < MAX_TPA_ATTEMPTS && session != null) {
+                ClientSession selectedSession = session;
+                scheduleTpaFinish(selectedSession, TPA_REJECTED_WAIT_MS);
+            }
+        }
+    }
+
+    private void scheduleTpaFinish(ClientSession selectedSession, long delayMs) {
+        if (tpaFinishFuture != null) {
+            tpaFinishFuture.cancel(false);
+        }
+        tpaFinishFuture = scheduler.schedule(
+                () -> finishTpaSequence(selectedSession),
+                delayMs,
+                TimeUnit.MILLISECONDS
+        );
     }
 
     private void handleServerMessage(String rawMessage) {
@@ -450,9 +544,7 @@ public final class AltCycleManager {
         if (tpaSent) {
             trace("POST-TPA SERVER MESSAGE: " + message);
             if (isTpaResponseMessage(lowerMessage)) {
-                tpaResponseSeen = true;
-                status.accept("Server response after /tpa: " + message);
-                trace("TPA RESPONSE DETECTED: " + message);
+                reportTpaResponse("Chat", message, lowerMessage);
             }
         }
 
@@ -567,7 +659,7 @@ public final class AltCycleManager {
             trace(sent);
 
             if (tpaAttemptsSent < MAX_TPA_ATTEMPTS) {
-                scheduler.schedule(
+                tpaRetryFuture = scheduler.schedule(
                         () -> sendTpaAttempt(selectedSession),
                         TPA_REPEAT_INTERVAL_MS,
                         TimeUnit.MILLISECONDS
@@ -578,7 +670,7 @@ public final class AltCycleManager {
             String finishedSending = "Three /tpa attempts sent. Keeping the account connected for 10 more seconds.";
             status.accept(finishedSending);
             trace(finishedSending);
-            scheduler.schedule(() -> finishTpaSequence(selectedSession), TPA_FINAL_WAIT_MS, TimeUnit.MILLISECONDS);
+            scheduleTpaFinish(selectedSession, TPA_FINAL_WAIT_MS);
         } catch (RuntimeException exception) {
             fail("Could not send /tpa mr_nelo: " + safeMessage(exception));
         }
@@ -590,11 +682,16 @@ public final class AltCycleManager {
         }
 
         if (tpaResponseSeen) {
-            status.accept("The server returned a response to one of the TPA attempts. See homeloop-alt-debug.log.");
-            trace("TPA sequence finished with a server response.");
+            status.accept("Last response to " + TPA_COMMAND + " (" + lastTpaResponseSource + "): " + lastTpaResponse);
+            trace("TPA sequence finished with server response: " + lastTpaResponse);
         } else {
-            status.accept("Finished all 3 TPA sends; no recognized server response was received. See homeloop-alt-debug.log.");
+            status.accept("No TPA response was detected for " + TPA_COMMAND + ". See homeloop-alt-debug.log.");
             trace("TPA sequence finished without a recognized server response.");
+        }
+
+        if (tpaCommandTreeSeen && !tpaCommandListed) {
+            status.accept("The server command tree did not list /tpa for this account/game mode.");
+            trace("Server command tree confirms /tpa is not listed for this session.");
         }
 
         running = false;
@@ -760,7 +857,14 @@ public final class AltCycleManager {
         teleportDetected = false;
         tpaSent = false;
         tpaResponseSeen = false;
+        tpaCommandTreeSeen = false;
+        tpaCommandListed = false;
+        tpaCommandRejected = false;
         tpaAttemptsSent = 0;
+        lastTpaResponse = "";
+        lastTpaResponseSource = "";
+        tpaRetryFuture = null;
+        tpaFinishFuture = null;
     }
 
     private void timeoutAfter(long delayMs, Stage expectedStage, Runnable action) {
@@ -892,8 +996,15 @@ public final class AltCycleManager {
                 || message.contains("spawn complete");
     }
 
+    private static boolean isUnknownCommandMessage(String message) {
+        return message.contains("unknown command")
+                || message.contains("unknown or incomplete command")
+                || message.contains("unknown argument");
+    }
+
     private static boolean isTpaResponseMessage(String message) {
-        return message.contains("teleport request sent")
+        return isUnknownCommandMessage(message)
+                || message.contains("teleport request sent")
                 || message.contains("request sent to")
                 || message.contains("sent a teleport request")
                 || message.contains("has been sent")
