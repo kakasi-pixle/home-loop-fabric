@@ -204,7 +204,7 @@ public final class AltCycleManager {
             }
 
             completedInBatch = 0;
-            trace("=== Alt Manager build 1.2.2 ===");
+            trace("=== Alt Manager build 1.2.4 ===");
             status.accept("Alt cycle started for " + host + ":" + port + ".");
             trace("Alt cycle started for " + host + ":" + port + ".");
             connectNext();
@@ -331,6 +331,14 @@ public final class AltCycleManager {
                 if (emeraldClickReady && menuContentsSeen) {
                     clickFixedEmeraldSlot();
                 }
+            } else if (stage == Stage.WAITING_TPA && tpaSent) {
+                String message = "SERVER OPEN SCREEN after command [" + activeDiagnosticCommand
+                        + "]: container " + openScreenPacket.getContainerId() + ".";
+                trace(message);
+                if (SHOP_COMMAND.equals(activeDiagnosticCommand)) {
+                    status.accept("SHOP CHECK: /shop opened a server menu (container "
+                            + openScreenPacket.getContainerId() + ").");
+                }
             }
             return;
         }
@@ -424,18 +432,18 @@ public final class AltCycleManager {
     }
 
     private void handleChat(ClientboundSystemChatPacket packet) {
-        handleServerMessage(PLAIN_TEXT.serialize(packet.getContent()));
+        handleServerMessage(PLAIN_TEXT.serialize(packet.getContent()), "SYSTEM CHAT");
     }
 
     private void handleChat(ClientboundDisguisedChatPacket packet) {
-        handleServerMessage(PLAIN_TEXT.serialize(packet.getMessage()));
+        handleServerMessage(PLAIN_TEXT.serialize(packet.getMessage()), "DISGUISED CHAT");
     }
 
     private void handleChat(ClientboundPlayerChatPacket packet) {
         String message = packet.getUnsignedContent() == null
                 ? packet.getContent()
                 : PLAIN_TEXT.serialize(packet.getUnsignedContent());
-        handleServerMessage(message);
+        handleServerMessage(message, "PLAYER CHAT");
     }
 
     private void handleActionBar(ClientboundSetActionBarTextPacket packet) {
@@ -578,19 +586,24 @@ public final class AltCycleManager {
         );
     }
 
-    private void handleServerMessage(String rawMessage) {
+    private void handleServerMessage(String rawMessage, String source) {
         String message = rawMessage == null ? "" : rawMessage.trim();
         if (message.isEmpty()) {
             return;
         }
 
         String lowerMessage = message.toLowerCase(Locale.ROOT);
-        trace("SERVER CHAT: " + message);
+        trace("SERVER " + source + ": " + message);
 
         if (tpaSent) {
-            trace("POST-TPA SERVER MESSAGE: " + message);
-            if (isTpaResponseMessage(lowerMessage)) {
-                reportTpaResponse("Chat", message, lowerMessage);
+            if ("PLAYER CHAT".equals(source)) {
+                trace("POST-DIAGNOSTIC PLAYER CHAT (not treated as command output): " + message);
+            } else {
+                status.accept("SERVER MESSAGE after " + activeDiagnosticCommand + " (" + source + "): " + message);
+                trace("SERVER MESSAGE AFTER COMMAND [" + activeDiagnosticCommand + "] (" + source + "): " + message);
+                if (isTpaResponseMessage(lowerMessage)) {
+                    reportTpaResponse(source, message, lowerMessage);
+                }
             }
         }
 
@@ -613,6 +626,17 @@ public final class AltCycleManager {
     }
 
     private void handleContainerContents(ClientboundContainerSetContentPacket packet) {
+        if (stage == Stage.WAITING_TPA && tpaSent) {
+            String message = "SERVER INVENTORY CONTENT after command [" + activeDiagnosticCommand
+                    + "]: container " + packet.getContainerId()
+                    + ", slots " + packet.getItems().length + ", state " + packet.getStateId() + ".";
+            trace(message);
+            if (SHOP_COMMAND.equals(activeDiagnosticCommand)) {
+                status.accept("SHOP CHECK: server sent shop/menu inventory data (" + packet.getItems().length + " slots).");
+            }
+            return;
+        }
+
         if (stage != Stage.WAITING_EMERALD_DELAY || packet.getContainerId() != currentMenuId) {
             return;
         }
@@ -636,6 +660,9 @@ public final class AltCycleManager {
         if (stage == Stage.WAITING_EMERALD_DELAY && packet.getContainerId() == currentMenuId) {
             currentMenuStateId = packet.getStateId();
             trace("Selector slot update received for slot " + packet.getSlot() + ", state id " + currentMenuStateId + ".");
+        } else if (stage == Stage.WAITING_TPA && tpaSent) {
+            trace("SERVER INVENTORY SLOT UPDATE after command [" + activeDiagnosticCommand
+                    + "]: container " + packet.getContainerId() + ", slot " + packet.getSlot() + ".");
         }
     }
 
