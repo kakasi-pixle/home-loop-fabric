@@ -95,7 +95,7 @@ public final class AccountControlScreen extends Screen {
             manager.joinGame(username, compassSlot, emeraldSlot);
         } catch (NumberFormatException exception) {
             if (this.client != null && this.client.player != null) {
-                this.client.player.sendMessage(Text.literal("[Account Center] Compass: 1-9, Emerald menu slot: 0-127."), false);
+                this.client.player.sendMessage(Text.literal("[Account Center] Compass: 1-9, Emerald: -1 for auto-detect or 0-127 for a fixed slot."), false);
             }
         }
     }
