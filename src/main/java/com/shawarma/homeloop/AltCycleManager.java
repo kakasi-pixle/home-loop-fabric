@@ -75,7 +75,10 @@ public final class AltCycleManager {
     private static final long AFTER_COMPASS_DELAY_MS = 5_000L;
     private static final long MENU_OPEN_TIMEOUT_MS = 20_000L;
     private static final long ENTRY_TIMEOUT_MS = 30_000L;
-    private static final long TPA_FLUSH_DELAY_MS = 15_000L;
+    private static final long TPA_FIRST_DELAY_MS = 8_000L;
+    private static final long TPA_REPEAT_INTERVAL_MS = 8_000L;
+    private static final long TPA_FINAL_WAIT_MS = 10_000L;
+    private static final int MAX_TPA_ATTEMPTS = 3;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
     private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
@@ -138,6 +141,7 @@ public final class AltCycleManager {
     private boolean teleportDetected;
     private boolean tpaSent;
     private boolean tpaResponseSeen;
+    private int tpaAttemptsSent;
     private boolean destinationRespawnSeen;
     private boolean destinationPositionSeen;
 
@@ -536,55 +540,69 @@ public final class AltCycleManager {
 
         teleportDetected = true;
         cancelStageTimeout();
-        String message = "Destination entry confirmed (" + detectedBy + "). Sending /tpa mr_nelo now.";
+        String message = "Destination entry confirmed (" + detectedBy + "). First /tpa attempt in 8 seconds.";
         status.accept(message);
         trace(message);
-        sendTpa(session);
+        ClientSession selectedSession = session;
+        scheduler.schedule(() -> sendTpaAttempt(selectedSession), TPA_FIRST_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
-    private void sendTpa(ClientSession selectedSession) {
-        if (!running || session != selectedSession || stage != Stage.WAITING_TPA || tpaSent) {
-            trace("TPA send cancelled: session or stage changed before the 20-second timer finished.");
+    private void sendTpaAttempt(ClientSession selectedSession) {
+        if (!running || session != selectedSession || stage != Stage.WAITING_TPA
+                || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
             return;
         }
 
-        if (!selectedSession.isConnected()) {
-            fail("Connection closed before /tpa mr_nelo could be sent.");
+        if (selectedSession == null || !selectedSession.isConnected()) {
+            fail("Connection closed before the next /tpa mr_nelo attempt could be sent.");
             return;
         }
 
         try {
-            // Keep the slash in the human-facing command, but omit it from the
-            // wire payload as required by Minecraft's chat_command packet.
             sendChatCommand(selectedSession, TPA_COMMAND);
             tpaSent = true;
+            tpaAttemptsSent++;
 
-            String sent = "Sent " + TPA_COMMAND + " from account " + currentUsername
-                    + ". Keeping this account connected for 15 seconds to capture the server response.";
+            String sent = "Sent " + TPA_COMMAND + " from " + currentUsername
+                    + " (" + tpaAttemptsSent + "/" + MAX_TPA_ATTEMPTS + ").";
             status.accept(sent);
             trace(sent);
 
-            scheduler.schedule(() -> {
-                if (!running || session != selectedSession) {
-                    return;
-                }
+            if (tpaAttemptsSent < MAX_TPA_ATTEMPTS) {
+                scheduler.schedule(
+                        () -> sendTpaAttempt(selectedSession),
+                        TPA_REPEAT_INTERVAL_MS,
+                        TimeUnit.MILLISECONDS
+                );
+                return;
+            }
 
-                if (tpaResponseSeen) {
-                    status.accept("The server returned a response to /tpa. Check the diagnostic log for its exact text.");
-                    trace("Single-account test finished: a TPA response was received.");
-                } else {
-                    status.accept("No explicit TPA response was received during the 15-second wait. The command packet was queued; check server permissions, TPA settings, and target availability.");
-                    trace("Single-account test finished: no explicit TPA response was observed.");
-                }
-
-                running = false;
-                cancelStageTimeout();
-                disconnectCurrent("Single-account TPA diagnostic finished.");
-                stage = Stage.IDLE;
-            }, TPA_FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+            String finishedSending = "Three /tpa attempts sent. Keeping the account connected for 10 more seconds.";
+            status.accept(finishedSending);
+            trace(finishedSending);
+            scheduler.schedule(() -> finishTpaSequence(selectedSession), TPA_FINAL_WAIT_MS, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
-            fail("Could not queue /tpa mr_nelo: " + safeMessage(exception));
+            fail("Could not send /tpa mr_nelo: " + safeMessage(exception));
         }
+    }
+
+    private void finishTpaSequence(ClientSession selectedSession) {
+        if (!running || session != selectedSession) {
+            return;
+        }
+
+        if (tpaResponseSeen) {
+            status.accept("The server returned a response to one of the TPA attempts. See homeloop-alt-debug.log.");
+            trace("TPA sequence finished with a server response.");
+        } else {
+            status.accept("Finished all 3 TPA sends; no recognized server response was received. See homeloop-alt-debug.log.");
+            trace("TPA sequence finished without a recognized server response.");
+        }
+
+        running = false;
+        cancelStageTimeout();
+        disconnectCurrent("Three TPA attempts completed.");
+        stage = Stage.IDLE;
     }
 
     private void handleResourcePack(Session source, ClientboundResourcePackPushPacket packet) {
@@ -744,6 +762,7 @@ public final class AltCycleManager {
         teleportDetected = false;
         tpaSent = false;
         tpaResponseSeen = false;
+        tpaAttemptsSent = 0;
         destinationRespawnSeen = false;
         destinationPositionSeen = false;
     }
