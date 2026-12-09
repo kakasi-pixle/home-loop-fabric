@@ -14,6 +14,7 @@ import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.MinecraftConstants;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
 import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
@@ -26,6 +27,8 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.C
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenScreenPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatCommandPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClickPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClosePacket;
 
@@ -79,7 +82,7 @@ public final class MultiAccountManager {
             "mr_nelo5"
     );
 
-    private static final int HARD_MAX_CONNECTIONS = 5;
+    private static final int HARD_MAX_CONNECTIONS = 10;
     private static final long HOME_RETRY_MS = 3_000L;
     private static final long HOME_REPEAT_MS = 8_000L;
     private static final long MENU_CLOSE_DELAY_MS = 500L;
@@ -87,6 +90,13 @@ public final class MultiAccountManager {
     private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
     private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
     private static final Set<Integer> BED_ITEM_IDS = createBedItemIds();
+
+    private enum JoinState {
+        OFF,
+        WAITING_FOR_SCREEN,
+        WAITING_FOR_CONTENT,
+        WAITING_FOR_ENTRY
+    }
 
     private enum HomeState {
         OFF,
@@ -206,6 +216,59 @@ public final class MultiAccountManager {
         });
     }
 
+    public void joinGame(String username, int compassHotbarSlot, int emeraldMenuSlot) {
+        if (closed) return;
+        String safeUsername = normalizeUsername(username);
+        int safeCompassSlot = Math.max(1, Math.min(9, compassHotbarSlot));
+        int safeEmeraldSlot = Math.max(0, Math.min(127, emeraldMenuSlot));
+        if (safeUsername == null) {
+            notifyStatus("اختار حسابًا صحيحًا.");
+            return;
+        }
+
+        scheduler.execute(() -> {
+            AccountSession account = accounts.get(safeUsername);
+            if (account == null || !account.loggedIn || account.connection == null
+                    || !account.connection.isConnected()) {
+                notifyStatus(safeUsername + " لازم يكون Online قبل تنفيذ Compass → Emerald.");
+                return;
+            }
+
+            account.joinState = JoinState.WAITING_FOR_SCREEN;
+            account.joinContainerId = -1;
+            account.joinStateId = 0;
+            account.joinMenuSlots = 0;
+            account.joinEmeraldSlot = safeEmeraldSlot;
+            account.joinClickAt = System.currentTimeMillis() + 5_000L;
+            account.joinDeadline = System.currentTimeMillis() + 25_000L;
+            account.interactionSequence = 0;
+            account.lastMessage = "جارٍ استخدام Compass من خانة " + safeCompassSlot
+                    + " ثم اختيار Emerald من خانة القائمة " + safeEmeraldSlot + ".";
+            account.updatedAt = System.currentTimeMillis();
+
+            ClientSession selectedSession = account.connection;
+            try {
+                selectedSession.send(new ServerboundSetCarriedItemPacket(safeCompassSlot - 1));
+                scheduler.schedule(() -> {
+                    if (account.connection != selectedSession || !selectedSession.isConnected()
+                            || account.joinState != JoinState.WAITING_FOR_SCREEN) return;
+                    try {
+                        selectedSession.send(new ServerboundUseItemPacket(
+                                Hand.MAIN_HAND, account.interactionSequence++, 0.0f, 0.0f
+                        ));
+                        account.lastMessage = "تم استخدام Compass. في انتظار قائمة السيرفر.";
+                        account.updatedAt = System.currentTimeMillis();
+                        trace(account, "JOIN FLOW: used compass in hotbar slot " + safeCompassSlot);
+                    } catch (RuntimeException exception) {
+                        stopJoinFlow(account, "فشل استخدام Compass: " + safeMessage(exception));
+                    }
+                }, 350L, TimeUnit.MILLISECONDS);
+            } catch (RuntimeException exception) {
+                stopJoinFlow(account, "فشل تحديد Compass: " + safeMessage(exception));
+            }
+        });
+    }
+
     public void toggleHomeLoop(String username) {
         if (closed) return;
         String safeUsername = normalizeUsername(username);
@@ -249,6 +312,7 @@ public final class MultiAccountManager {
         if (account == null) return "غير معروف";
         String value = account.state;
         if (account.homeState != HomeState.OFF) value += " · HOME";
+        if (account.joinState != JoinState.OFF) value += " · JOIN";
         return value;
     }
 
@@ -415,7 +479,15 @@ public final class MultiAccountManager {
         }
 
         if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
-            if (account.homeState == HomeState.WAITING_FOR_MENU) {
+            if (account.joinState == JoinState.WAITING_FOR_SCREEN) {
+                account.joinContainerId = openScreenPacket.getContainerId();
+                account.joinStateId = 0;
+                account.joinMenuSlots = 0;
+                account.joinState = JoinState.WAITING_FOR_CONTENT;
+                account.joinDeadline = System.currentTimeMillis() + 15_000L;
+                account.lastMessage = "قائمة السيرفر اتفتحت. في انتظار محتويات Emerald.";
+                trace(account, "JOIN SELECTOR OPENED: container " + account.joinContainerId);
+            } else if (account.homeState == HomeState.WAITING_FOR_MENU) {
                 account.homeContainerId = openScreenPacket.getContainerId();
                 account.homeStateId = 0;
                 account.homeMenuOpenedAt = System.currentTimeMillis();
@@ -441,9 +513,38 @@ public final class MultiAccountManager {
         account.lastMessage = message;
         account.updatedAt = System.currentTimeMillis();
         trace(account, "SERVER: " + message);
+
+        String lower = message.toLowerCase(Locale.ROOT);
+        String welcome = "welcome " + account.username.toLowerCase(Locale.ROOT) + " to ";
+        if (account.joinState == JoinState.WAITING_FOR_ENTRY && lower.contains(welcome)) {
+            account.joinState = JoinState.OFF;
+            account.joinDeadline = 0L;
+            account.lastMessage = "تم تأكيد دخول " + account.username + " إلى المود.";
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, "JOIN FLOW CONFIRMED: " + message);
+        }
     }
 
     private void handleContainerContents(AccountSession account, ClientboundContainerSetContentPacket packet) {
+        if (account.joinState == JoinState.WAITING_FOR_CONTENT
+                && packet.getContainerId() == account.joinContainerId) {
+            account.joinStateId = packet.getStateId();
+            account.joinMenuSlots = packet.getItems() == null ? 0 : packet.getItems().length;
+            if (account.joinEmeraldSlot >= account.joinMenuSlots) {
+                stopJoinFlow(account, "الخانة المختارة خارج القائمة. القائمة بها "
+                        + account.joinMenuSlots + " خانة فقط.");
+                return;
+            }
+            long delay = Math.max(0L, account.joinClickAt - System.currentTimeMillis());
+            ClientSession selectedSession = account.connection;
+            scheduler.schedule(() -> clickConfiguredEmerald(account, selectedSession), delay, TimeUnit.MILLISECONDS);
+            account.lastMessage = "تم تحميل القائمة. سيتم اختيار Emerald من الخانة " + account.joinEmeraldSlot + ".";
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, "JOIN SELECTOR CONTENT: slots=" + account.joinMenuSlots
+                    + ", emeraldSlot=" + account.joinEmeraldSlot + ", delayMs=" + delay);
+            return;
+        }
+
         if (account.homeState != HomeState.WAITING_FOR_MENU
                 || packet.getContainerId() != account.homeContainerId) return;
 
@@ -462,6 +563,12 @@ public final class MultiAccountManager {
     }
 
     private void handleContainerSlot(AccountSession account, ClientboundContainerSetSlotPacket packet) {
+        if (account.joinState == JoinState.WAITING_FOR_CONTENT
+                && packet.getContainerId() == account.joinContainerId) {
+            account.joinStateId = packet.getStateId();
+            return;
+        }
+
         if (account.homeState != HomeState.WAITING_FOR_MENU
                 || packet.getContainerId() != account.homeContainerId) return;
 
@@ -500,6 +607,15 @@ public final class MultiAccountManager {
         if (closed) return;
         long now = System.currentTimeMillis();
         for (AccountSession account : accounts.values()) {
+            if (account.joinState != JoinState.OFF) {
+                if (now >= account.joinDeadline) {
+                    String reason = account.joinState == JoinState.WAITING_FOR_ENTRY
+                            ? "تم الضغط على Emerald لكن السيرفر لم يؤكد دخول المود خلال المهلة."
+                            : "لم تكتمل قائمة Compass → Emerald خلال المهلة.";
+                    stopJoinFlow(account, reason);
+                }
+            }
+
             if (!account.homeLoopEnabled() || account.connection == null || !account.loggedIn) continue;
 
             if (account.homeState == HomeState.WAITING_FOR_MENU && now >= account.homeDeadline) {
@@ -522,6 +638,52 @@ public final class MultiAccountManager {
                 requestHome(account);
             }
         }
+    }
+
+    private void clickConfiguredEmerald(AccountSession account, ClientSession expectedSession) {
+        if (closed || account.connection != expectedSession || expectedSession == null
+                || !expectedSession.isConnected() || account.joinState != JoinState.WAITING_FOR_CONTENT
+                || account.joinContainerId < 0) return;
+        if (account.joinEmeraldSlot >= account.joinMenuSlots) {
+            stopJoinFlow(account, "الخانة المحددة للـ Emerald غير موجودة في القائمة.");
+            return;
+        }
+
+        try {
+            expectedSession.send(new ServerboundContainerClickPacket(
+                    account.joinContainerId,
+                    account.joinStateId,
+                    account.joinEmeraldSlot,
+                    ContainerActionType.CLICK_ITEM,
+                    ClickItemAction.LEFT_CLICK,
+                    null,
+                    Map.of()
+            ));
+            expectedSession.send(new ServerboundContainerClosePacket(account.joinContainerId));
+            account.joinState = JoinState.WAITING_FOR_ENTRY;
+            account.joinDeadline = System.currentTimeMillis() + 45_000L;
+            account.lastMessage = "تم اختيار Emerald. في انتظار تأكيد دخول المود من السيرفر.";
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, "JOIN FLOW: clicked configured emerald menu slot " + account.joinEmeraldSlot);
+        } catch (RuntimeException exception) {
+            stopJoinFlow(account, "فشل اختيار Emerald: " + safeMessage(exception));
+        }
+    }
+
+    private void stopJoinFlow(AccountSession account, String reason) {
+        if (account.connection != null && account.joinContainerId >= 0) {
+            try {
+                account.connection.send(new ServerboundContainerClosePacket(account.joinContainerId));
+            } catch (RuntimeException ignored) {
+            }
+        }
+        account.joinState = JoinState.OFF;
+        account.joinContainerId = -1;
+        account.joinDeadline = 0L;
+        account.lastMessage = reason;
+        account.updatedAt = System.currentTimeMillis();
+        trace(account, "JOIN FLOW STOPPED: " + reason);
+        notifyStatus(account.username + ": " + reason);
     }
 
     private void requestHome(AccountSession account) {
@@ -645,6 +807,9 @@ public final class MultiAccountManager {
         account.connection = null;
         account.loggedIn = false;
         account.homeState = HomeState.OFF;
+        account.joinState = JoinState.OFF;
+        account.joinContainerId = -1;
+        account.joinDeadline = 0L;
         account.homeContainerId = -1;
         account.homeRetries = 0;
         if (oldSession != null && oldSession.isConnected()) {
@@ -760,6 +925,14 @@ public final class MultiAccountManager {
         private volatile String state = "Stopped";
         private volatile String lastMessage = "لم يبدأ الاتصال بعد.";
         private volatile boolean loggedIn;
+        private volatile JoinState joinState = JoinState.OFF;
+        private volatile int joinContainerId = -1;
+        private volatile int joinStateId;
+        private volatile int joinMenuSlots;
+        private volatile int joinEmeraldSlot = 39;
+        private volatile int interactionSequence;
+        private volatile long joinClickAt;
+        private volatile long joinDeadline;
         private volatile HomeState homeState = HomeState.OFF;
         private volatile int homeContainerId = -1;
         private volatile int homeStateId;
