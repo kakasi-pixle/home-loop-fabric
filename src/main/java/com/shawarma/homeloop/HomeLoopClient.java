@@ -2,6 +2,7 @@ package com.shawarma.homeloop;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
@@ -32,8 +33,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static KeyBinding toggleKey;
     private static KeyBinding altToggleKey;
-    private static AltCycleManager altManager;
-    private static int altF8PressStage;
+    private static MultiAccountManager accountManager;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
@@ -55,21 +55,22 @@ public final class HomeLoopClient implements ClientModInitializer {
         ));
 
         altToggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.homeloop.alt_toggle",
+                "key.homeloop.account_manager",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_F8,
                 category
         ));
 
-        altManager = new AltCycleManager(
+        accountManager = new MultiAccountManager(
                 FabricLoader.getInstance().getConfigDir(),
                 status -> MinecraftClient.getInstance().execute(() -> {
                     MinecraftClient client = MinecraftClient.getInstance();
                     if (client.player != null) {
-                        client.player.sendMessage(Text.literal("[Alt Manager] " + status), false);
+                        client.player.sendMessage(Text.literal("[Account Center] " + status), false);
                     }
                 })
         );
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> accountManager.shutdown());
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.wasPressed()) {
@@ -87,43 +88,23 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static void toggleAltAutomation(MinecraftClient client) {
-        if (altManager == null) {
+        if (accountManager == null) {
+            message(client, "Account Center is not ready.");
             return;
         }
 
-        // F8 press 1: start. Press 2: enable live diagnostics. Press 3: stop.
-        if (altF8PressStage != 0 && !altManager.isRunning()) {
-            altF8PressStage = 0;
-        }
-
-        if (altF8PressStage == 0) {
-            if (client.player == null || client.world == null) {
-                message(client, "Join your server before starting Alt Manager.");
-                return;
-            }
-
-            var server = client.getCurrentServerEntry();
-            if (server == null || server.address == null || server.address.isBlank()) {
-                message(client, "Could not read the current server address.");
-                return;
-            }
-
-            altManager.start(server.address);
-            altF8PressStage = 1;
-            message(client, "Alt Manager started. Press F8 again to show incoming messages; press F8 a third time to stop.");
+        if (client.player == null || client.world == null) {
+            message(client, "ادخل سيرفر Minecraft أولًا ثم افتح Account Center.");
             return;
         }
 
-        if (altF8PressStage == 1) {
-            altManager.setVerboseDebug(true);
-            altF8PressStage = 2;
-            message(client, "Live diagnostics enabled. Server messages will appear here and in the log file.");
+        var server = client.getCurrentServerEntry();
+        if (server == null || server.address == null || server.address.isBlank()) {
+            message(client, "لم أستطع قراءة عنوان السيرفر الحالي.");
             return;
         }
 
-        altManager.stop();
-        altF8PressStage = 0;
-        message(client, "Alt Manager stop requested.");
+        client.setScreen(new AccountManagerScreen(accountManager, server.address));
     }
 
     private static void toggleAutomation(MinecraftClient client) {
