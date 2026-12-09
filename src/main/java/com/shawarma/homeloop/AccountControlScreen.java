@@ -52,7 +52,7 @@ public final class AccountControlScreen extends Screen {
         emeraldSlotField = new TextFieldWidget(this.textRenderer,
                 left + half + 6, panelY + 68, half, 22, Text.literal("Emerald menu slot"));
         emeraldSlotField.setMaxLength(3);
-        emeraldSlotField.setText("-1");
+        emeraldSlotField.setText("39");
         emeraldSlotField.setPlaceholder(Text.literal("-1 auto, 0-127 manual"));
         addDrawableChild(emeraldSlotField);
 
