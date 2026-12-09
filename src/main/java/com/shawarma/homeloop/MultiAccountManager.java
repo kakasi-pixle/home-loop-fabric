@@ -17,7 +17,9 @@ import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundPingPacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundPongPacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
@@ -426,6 +428,7 @@ public final class MultiAccountManager {
                             account.lastMessage = "Disconnected: " + plainReason(event.getReason());
                             account.updatedAt = System.currentTimeMillis();
                             trace(account, account.lastMessage);
+                            notifyStatus(account.username + " اتفصل من السيرفر: " + plainReason(event.getReason()));
                         }
                     });
                 }
@@ -452,6 +455,22 @@ public final class MultiAccountManager {
     }
 
     private void handlePacket(AccountSession account, Session source, Packet packet) {
+        // Modern Minecraft servers also use the common Ping/Pong packet.
+        // MCProtocolLib automatically handles KeepAlive, but this client listener
+        // must answer Ping explicitly so the server does not wait for a missing Pong.
+        if (packet instanceof ClientboundPingPacket pingPacket) {
+            try {
+                source.send(new ServerboundPongPacket(pingPacket.getId()));
+                trace(account, "PING RESPONSE SENT: " + pingPacket.getId());
+            } catch (RuntimeException exception) {
+                account.lastMessage = "فشل الرد على Ping من السيرفر: " + safeMessage(exception);
+                account.updatedAt = System.currentTimeMillis();
+                trace(account, account.lastMessage);
+                notifyStatus(account.username + ": " + account.lastMessage);
+            }
+            return;
+        }
+
         if (packet instanceof ClientboundResourcePackPushPacket packPacket) {
             handleResourcePack(account, source, packPacket);
             return;
