@@ -639,7 +639,7 @@ public final class AltCycleManager {
 
     private void sendTpaAttempt(ClientSession selectedSession) {
         if (!running || session != selectedSession || stage != Stage.WAITING_TPA
-                || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
+                || tpaCommandRejected || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
             return;
         }
 
