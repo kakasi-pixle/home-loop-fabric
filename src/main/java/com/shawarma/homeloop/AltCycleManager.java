@@ -65,7 +65,7 @@ import java.util.function.Consumer;
 
 public final class AltCycleManager {
     private static final String REGISTRATION_COMMAND = "/reg kilo kilo";
-    private static final String TPA_COMMAND = "/tpa mr_nelo";
+    private static final String TPA_COMMAND = "/essentials:tpa mr_nelo";
     private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
     private static final String USERNAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -82,7 +82,7 @@ public final class AltCycleManager {
     private static final long TPA_FIRST_DELAY_MS = 8_000L;
     private static final long TPA_REPEAT_INTERVAL_MS = 8_000L;
     private static final long TPA_FINAL_WAIT_MS = 10_000L;
-    private static final int MAX_TPA_ATTEMPTS = 3;
+    private static final int MAX_TPA_ATTEMPTS = 1;
     private static final long TPA_REJECTED_WAIT_MS = 10_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
@@ -201,7 +201,7 @@ public final class AltCycleManager {
             }
 
             completedInBatch = 0;
-            trace("=== Alt Manager build 1.2.1 ===");
+            trace("=== Alt Manager build 1.2.2 ===");
             status.accept("Alt cycle started for " + host + ":" + port + ".");
             trace("Alt cycle started for " + host + ":" + port + ".");
             connectNext();
@@ -518,12 +518,33 @@ public final class AltCycleManager {
         trace("TPA SERVER RESPONSE: command=[" + TPA_COMMAND + "] source=[" + source
                 + "] full_message=[" + response + "]");
 
+        if (isVerificationMessage(lowerMessage)) {
+            tpaCommandRejected = true;
+            cancelPendingTpaRetry();
+            status.accept("SERVER VERIFICATION DETECTED (" + source + "): " + response
+                    + ". Automation stopped; complete any required check manually.");
+            trace("TPA STOPPED: server verification/security challenge detected; no bypass or automatic re-entry will be attempted.");
+            if (session != null) {
+                scheduleTpaFinish(session, TPA_REJECTED_WAIT_MS);
+            }
+            return;
+        }
+
+        if (isTimeoutMessage(lowerMessage)) {
+            tpaCommandRejected = true;
+            cancelPendingTpaRetry();
+            status.accept("SERVER TIMEOUT DETECTED (" + source + "): " + response
+                    + ". Automation stopped; check server/proxy logs for the timeout source.");
+            trace("TPA STOPPED: server returned a timeout message; automatic re-entry is disabled.");
+            if (session != null) {
+                scheduleTpaFinish(session, 2_000L);
+            }
+            return;
+        }
+
         if (isUnknownCommandMessage(lowerMessage)) {
             tpaCommandRejected = true;
-            if (tpaRetryFuture != null) {
-                tpaRetryFuture.cancel(false);
-                tpaRetryFuture = null;
-            }
+            cancelPendingTpaRetry();
 
             status.accept("The server does not recognize " + TPA_COMMAND
                     + ". Remaining automatic TPA repeats have been stopped.");
@@ -533,6 +554,13 @@ public final class AltCycleManager {
                 ClientSession selectedSession = session;
                 scheduleTpaFinish(selectedSession, TPA_REJECTED_WAIT_MS);
             }
+        }
+    }
+
+    private void cancelPendingTpaRetry() {
+        if (tpaRetryFuture != null) {
+            tpaRetryFuture.cancel(false);
+            tpaRetryFuture = null;
         }
     }
 
@@ -645,7 +673,7 @@ public final class AltCycleManager {
 
         teleportDetected = true;
         cancelStageTimeout();
-        String message = "Destination entry confirmed (" + detectedBy + "). First /tpa attempt in 8 seconds.";
+        String message = "Destination entry confirmed (" + detectedBy + "). One /essentials:tpa diagnostic attempt in 8 seconds.";
         status.accept(message);
         trace(message);
         ClientSession selectedSession = session;
@@ -684,12 +712,12 @@ public final class AltCycleManager {
                 return;
             }
 
-            String finishedSending = "Three /tpa attempts sent. Keeping the account connected for 10 more seconds.";
+            String finishedSending = "One /essentials:tpa attempt sent. Keeping the session open for 10 seconds to capture the server response.";
             status.accept(finishedSending);
             trace(finishedSending);
             scheduleTpaFinish(selectedSession, TPA_FINAL_WAIT_MS);
         } catch (RuntimeException exception) {
-            fail("Could not send /tpa mr_nelo: " + safeMessage(exception));
+            fail("Could not send /essentials:tpa mr_nelo: " + safeMessage(exception));
         }
     }
 
@@ -718,7 +746,7 @@ public final class AltCycleManager {
         cancelStageTimeout();
         disconnectCurrent(tpaContextLost
                 ? "TPA command became unavailable after server transition."
-                : "TPA sequence completed.");
+                : "TPA diagnostic completed.");
         stage = Stage.IDLE;
     }
 
@@ -1019,6 +1047,25 @@ public final class AltCycleManager {
                 || message.contains("spawn complete");
     }
 
+    private static boolean isTimeoutMessage(String message) {
+        return message.equals("timed out")
+                || message.contains("connection timed out")
+                || message.contains("server timed out")
+                || message.contains("session timed out");
+    }
+
+    private static boolean isVerificationMessage(String message) {
+        return message.contains("captcha")
+                || message.contains("verification required")
+                || message.contains("verify that you are human")
+                || message.contains("verify you are human")
+                || message.contains("anti-bot")
+                || message.contains("antibot")
+                || message.contains("bot verification")
+                || message.contains("security verification")
+                || message.contains("complete the verification");
+    }
+
     private static boolean isUnknownCommandMessage(String message) {
         return message.contains("unknown command")
                 || message.contains("unknown or incomplete command")
@@ -1041,7 +1088,9 @@ public final class AltCycleManager {
                 || message.contains("you don't have permission")
                 || message.contains("no permission")
                 || message.contains("unknown command")
-                || message.contains("cooldown");
+                || message.contains("cooldown")
+                || isTimeoutMessage(message)
+                || isVerificationMessage(message);
     }
 
     private boolean isEntryMessage(String message) {
