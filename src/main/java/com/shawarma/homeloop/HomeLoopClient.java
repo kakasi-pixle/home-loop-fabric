@@ -33,6 +33,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static KeyBinding toggleKey;
     private static KeyBinding altToggleKey;
+    private static KeyBinding returnMainKey;
     private static MultiAccountManager accountManager;
     private static boolean enabled;
     private static CycleState state = CycleState.IDLE;
@@ -61,6 +62,13 @@ public final class HomeLoopClient implements ClientModInitializer {
                 category
         ));
 
+        returnMainKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.homeloop.return_main",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_F9,
+                category
+        ));
+
         accountManager = new MultiAccountManager(
                 FabricLoader.getInstance().getConfigDir(),
                 status -> MinecraftClient.getInstance().execute(() -> {
@@ -81,10 +89,25 @@ public final class HomeLoopClient implements ClientModInitializer {
                 toggleAltAutomation(client);
             }
 
+            while (returnMainKey.wasPressed()) {
+                SameWindowAccountSwitcher.returnToMain(client);
+            }
+
+            SameWindowAccountSwitcher.tick(client);
+
             if (enabled) {
                 tickAutomation(client);
             }
         });
+    }
+
+    static void stopAutomationForAccountSwitch(MinecraftClient client) {
+        enabled = false;
+        state = CycleState.IDLE;
+        bedMissingSince = 0L;
+        waitingStartedAt = 0L;
+        stateDeadline = 0L;
+        retryNoticeShown = false;
     }
 
     private static void toggleAltAutomation(MinecraftClient client) {

@@ -34,7 +34,7 @@ public final class AccountControlScreen extends Screen {
     @Override
     protected void init() {
         panelWidth = Math.min(540, this.width - 20);
-        panelHeight = 286;
+        panelHeight = 322;
         panelX = (this.width - panelWidth) / 2;
         panelY = Math.max(8, (this.height - panelHeight) / 2);
 
@@ -81,8 +81,12 @@ public final class AccountControlScreen extends Screen {
             manager.stopSelected(Set.of(username));
         }).dimensions(left + (third + 6) * 2, panelY + 171, third, 23).build());
 
+        addDrawableChild(ButtonWidget.builder(Text.literal("تحكم مباشر بنفس النافذة"), b -> {
+            SameWindowAccountSwitcher.beginControl(this.client, manager, username, serverAddress);
+        }).dimensions(left, panelY + 211, panelWidth - 36, 24).build());
+
         addDrawableChild(ButtonWidget.builder(Text.literal("رجوع"), b -> this.client.setScreen(parent))
-                .dimensions(left, panelY + 211, panelWidth - 36, 22).build());
+                .dimensions(left, panelY + 244, panelWidth - 36, 22).build());
     }
 
     private void joinGame() {
@@ -128,8 +132,11 @@ public final class AccountControlScreen extends Screen {
         String lastMessage = manager.lastMessage(username);
         if (lastMessage.length() > 72) lastMessage = lastMessage.substring(0, 69) + "...";
         context.drawCenteredTextWithShadow(this.textRenderer,
+                Text.literal("F9 = رجوع للحساب الأساسي"),
+                this.width / 2, panelY + 283, 0xFF8ECDF7);
+        context.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal(lastMessage),
-                this.width / 2, panelY + 250, 0xFFB9C8D8);
+                this.width / 2, panelY + 300, 0xFFB9C8D8);
 
         super.render(context, mouseX, mouseY, delta);
     }
