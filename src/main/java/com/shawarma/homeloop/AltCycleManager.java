@@ -149,6 +149,7 @@ public final class AltCycleManager {
     private boolean tpaCommandTreeSeen;
     private boolean tpaCommandListed;
     private boolean tpaCommandRejected;
+    private boolean tpaContextLost;
     private int tpaAttemptsSent;
     private String lastTpaResponse = "";
     private String lastTpaResponseSource = "";
@@ -200,7 +201,7 @@ public final class AltCycleManager {
             }
 
             completedInBatch = 0;
-            trace("=== Alt Manager build 1.1.9 ===");
+            trace("=== Alt Manager build 1.2.1 ===");
             status.accept("Alt cycle started for " + host + ":" + port + ".");
             trace("Alt cycle started for " + host + ":" + port + ".");
             connectNext();
@@ -474,6 +475,7 @@ public final class AltCycleManager {
             }
         }
 
+        boolean tpaWasListed = tpaCommandTreeSeen && tpaCommandListed;
         tpaCommandTreeSeen = true;
         tpaCommandListed = rootCommands.contains("tpa");
         String availability = tpaCommandListed ? "AVAILABLE" : "NOT LISTED";
@@ -481,7 +483,20 @@ public final class AltCycleManager {
                 + "; top-level commands=" + String.join(", ", rootCommands);
         trace(commandTreeLine);
 
-        if (stage == Stage.WAITING_TPA && !tpaCommandListed) {
+        if (stage == Stage.WAITING_TPA && tpaWasListed && !tpaCommandListed && !tpaContextLost) {
+            tpaContextLost = true;
+            if (tpaRetryFuture != null) {
+                tpaRetryFuture.cancel(false);
+                tpaRetryFuture = null;
+            }
+
+            String message = "TPA command disappeared from the server command list. The account likely returned to the lobby; stopping queued TPA attempts.";
+            status.accept(message);
+            trace("TPA RETRIES STOPPED: command tree changed from GenPvP to a context without /tpa.");
+            if (session != null) {
+                scheduleTpaFinish(session, TPA_REJECTED_WAIT_MS);
+            }
+        } else if (stage == Stage.WAITING_TPA && !tpaCommandListed) {
             status.accept("Server command list does not show /tpa for this account/game mode.");
         }
     }
@@ -639,7 +654,9 @@ public final class AltCycleManager {
 
     private void sendTpaAttempt(ClientSession selectedSession) {
         if (!running || session != selectedSession || stage != Stage.WAITING_TPA
-                || tpaCommandRejected || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
+                || tpaCommandRejected || tpaContextLost
+                || (tpaCommandTreeSeen && !tpaCommandListed)
+                || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
             return;
         }
 
@@ -689,14 +706,19 @@ public final class AltCycleManager {
             trace("TPA sequence finished without a recognized server response.");
         }
 
-        if (tpaCommandTreeSeen && !tpaCommandListed) {
+        if (tpaContextLost) {
+            status.accept("TPA retries stopped because the server moved this session out of the game mode where /tpa was available.");
+            trace("TPA sequence finished after the command tree changed to a server without /tpa.");
+        } else if (tpaCommandTreeSeen && !tpaCommandListed) {
             status.accept("The server command tree did not list /tpa for this account/game mode.");
             trace("Server command tree confirms /tpa is not listed for this session.");
         }
 
         running = false;
         cancelStageTimeout();
-        disconnectCurrent("Three TPA attempts completed.");
+        disconnectCurrent(tpaContextLost
+                ? "TPA command became unavailable after server transition."
+                : "TPA sequence completed.");
         stage = Stage.IDLE;
     }
 
@@ -860,6 +882,7 @@ public final class AltCycleManager {
         tpaCommandTreeSeen = false;
         tpaCommandListed = false;
         tpaCommandRejected = false;
+        tpaContextLost = false;
         tpaAttemptsSent = 0;
         lastTpaResponse = "";
         lastTpaResponseSource = "";
