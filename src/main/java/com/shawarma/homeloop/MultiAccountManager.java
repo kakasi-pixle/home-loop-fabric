@@ -1,0 +1,784 @@
+package com.shawarma.homeloop;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
+import org.geysermc.mcprotocollib.auth.SessionService;
+import org.geysermc.mcprotocollib.network.ClientSession;
+import org.geysermc.mcprotocollib.network.Session;
+import org.geysermc.mcprotocollib.network.event.session.DisconnectedEvent;
+import org.geysermc.mcprotocollib.network.event.session.SessionAdapter;
+import org.geysermc.mcprotocollib.network.factory.ClientNetworkSessionFactory;
+import org.geysermc.mcprotocollib.network.packet.Packet;
+import org.geysermc.mcprotocollib.protocol.MinecraftConstants;
+import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
+import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType;
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket;
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundDisguisedChatPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetContentPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenScreenPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatCommandPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClickPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClosePacket;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+public final class MultiAccountManager {
+    public static final List<String> ACCOUNTS = List.of(
+            "itz_yhya",
+            "itz_yhya1",
+            "itz_yhya2",
+            "itz_yhya3",
+            "itz_yhya4",
+            "itz_yhya5",
+            "itz_yhya6",
+            "itz_yhya7",
+            "itz_yhya8",
+            "mr_nelo",
+            "mr_nelo1",
+            "mr_nelo2",
+            "mr_nelo3",
+            "mr_nelo4",
+            "mr_nelo5"
+    );
+
+    private static final int HARD_MAX_CONNECTIONS = 5;
+    private static final long HOME_RETRY_MS = 3_000L;
+    private static final long HOME_REPEAT_MS = 8_000L;
+    private static final long MENU_CLOSE_DELAY_MS = 500L;
+    private static final int MAX_HOME_RETRIES = 3;
+    private static final long MAX_RESOURCE_PACK_BYTES = 128L * 1024L * 1024L;
+    private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
+    private static final Set<Integer> BED_ITEM_IDS = createBedItemIds();
+
+    private enum HomeState {
+        OFF,
+        WAITING_FOR_MENU,
+        CLOSING_MENU,
+        WAITING_FOR_NEXT
+    }
+
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "HomeLoop-MultiAccounts");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final ExecutorService resourcePackExecutor = Executors.newFixedThreadPool(HARD_MAX_CONNECTIONS, r -> {
+        Thread thread = new Thread(r, "HomeLoop-AccountResourcePack");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
+
+    private final Map<String, AccountSession> accounts = new ConcurrentHashMap<>();
+    private final Consumer<String> statusConsumer;
+    private final Path debugFile;
+    private volatile int maxConnections = HARD_MAX_CONNECTIONS;
+    private volatile boolean closed;
+
+    public MultiAccountManager(Path configDirectory, Consumer<String> statusConsumer) {
+        this.statusConsumer = statusConsumer;
+        this.debugFile = configDirectory.resolve("homeloop-multi-accounts.log");
+        for (String username : ACCOUNTS) {
+            accounts.put(username, new AccountSession(username));
+        }
+        scheduler.scheduleAtFixedRate(this::tickHomeLoops, 250L, 250L, TimeUnit.MILLISECONDS);
+    }
+
+    public void startSelected(Collection<String> selected, String serverAddress, int limit) {
+        if (closed) return;
+        final List<String> requested = normalizeSelection(selected);
+        final int safeLimit = clampLimit(limit);
+        scheduler.execute(() -> {
+            maxConnections = safeLimit;
+            InetSocketAddress address;
+            try {
+                address = parseAddress(serverAddress);
+            } catch (RuntimeException exception) {
+                notifyStatus("عنوان السيرفر غير صالح: " + safeMessage(exception));
+                return;
+            }
+            startSelectedInternal(requested, address);
+        });
+    }
+
+    public void stopSelected(Collection<String> selected) {
+        if (closed) return;
+        List<String> requested = normalizeSelection(selected);
+        scheduler.execute(() -> {
+            for (String username : requested) {
+                stopInternal(accounts.get(username), "Stopped from account manager.");
+            }
+        });
+    }
+
+    public void restartSelected(Collection<String> selected, String serverAddress, int limit) {
+        if (closed) return;
+        List<String> requested = normalizeSelection(selected);
+        int safeLimit = clampLimit(limit);
+        scheduler.execute(() -> {
+            InetSocketAddress address;
+            try {
+                address = parseAddress(serverAddress);
+            } catch (RuntimeException exception) {
+                notifyStatus("عنوان السيرفر غير صالح: " + safeMessage(exception));
+                return;
+            }
+
+            maxConnections = safeLimit;
+            for (String username : requested) {
+                stopInternal(accounts.get(username), "Restart requested.");
+            }
+            scheduler.schedule(() -> {
+                if (!closed) {
+                    startSelectedInternal(requested, address);
+                }
+            }, 1_200L, TimeUnit.MILLISECONDS);
+        });
+    }
+
+    public void sendCommand(String username, String command) {
+        if (closed) return;
+        String safeUsername = normalizeUsername(username);
+        String safeCommand = normalizeCommand(command);
+        if (safeUsername == null || safeCommand == null) {
+            notifyStatus("اختار حسابًا صحيحًا واكتب أمرًا لا يتجاوز 256 حرفًا.");
+            return;
+        }
+
+        scheduler.execute(() -> {
+            AccountSession account = accounts.get(safeUsername);
+            if (account == null || account.connection == null || !account.loggedIn
+                    || !account.connection.isConnected()) {
+                notifyStatus(safeUsername + " ليس متصلًا داخل السيرفر.");
+                return;
+            }
+            try {
+                account.connection.send(new ServerboundChatCommandPacket(safeCommand));
+                account.lastMessage = "أُرسل: /" + safeCommand;
+                account.updatedAt = System.currentTimeMillis();
+                trace(account, "MANUAL COMMAND: /" + safeCommand);
+            } catch (RuntimeException exception) {
+                account.lastMessage = "فشل إرسال الأمر: " + safeMessage(exception);
+                trace(account, account.lastMessage);
+                notifyStatus(account.lastMessage);
+            }
+        });
+    }
+
+    public void toggleHomeLoop(String username) {
+        if (closed) return;
+        String safeUsername = normalizeUsername(username);
+        if (safeUsername == null) return;
+
+        scheduler.execute(() -> {
+            AccountSession account = accounts.get(safeUsername);
+            if (account == null) return;
+            if (!account.loggedIn || account.connection == null || !account.connection.isConnected()) {
+                notifyStatus(safeUsername + " لازم يكون Online قبل تشغيل Home Loop.");
+                return;
+            }
+
+            if (account.homeState != HomeState.OFF) {
+                account.homeState = HomeState.OFF;
+                account.homeRetries = 0;
+                account.homeContainerId = -1;
+                account.lastMessage = "Home Loop متوقف";
+                trace(account, "HOME LOOP STOPPED");
+                notifyStatus("Home Loop اتوقف للحساب " + safeUsername);
+            } else {
+                account.homeRetries = 0;
+                requestHome(account);
+                notifyStatus("Home Loop اشتغل للحساب " + safeUsername);
+            }
+            account.updatedAt = System.currentTimeMillis();
+        });
+    }
+
+    public void stopAll() {
+        if (closed) return;
+        scheduler.execute(() -> {
+            for (AccountSession account : accounts.values()) {
+                stopInternal(account, "All accounts stopped.");
+            }
+        });
+    }
+
+    public String status(String username) {
+        AccountSession account = accounts.get(username);
+        if (account == null) return "غير معروف";
+        String value = account.state;
+        if (account.homeState != HomeState.OFF) value += " · HOME";
+        return value;
+    }
+
+    public String shortStatus(String username) {
+        AccountSession account = accounts.get(username);
+        if (account == null) return "—";
+        if ("Online".equals(account.state)) return account.homeState == HomeState.OFF ? "ONLINE" : "HOME";
+        if ("Connecting".equals(account.state)) return "…";
+        if ("Error".equals(account.state)) return "ERROR";
+        return "OFF";
+    }
+
+    public String lastMessage(String username) {
+        AccountSession account = accounts.get(username);
+        return account == null ? "" : account.lastMessage;
+    }
+
+    public boolean isHomeLoopEnabled(String username) {
+        AccountSession account = accounts.get(username);
+        return account != null && account.homeState != HomeState.OFF;
+    }
+
+    public int activeCount() {
+        int count = 0;
+        for (AccountSession account : accounts.values()) {
+            if (account.isActive()) count++;
+        }
+        return count;
+    }
+
+    public int maxConnections() {
+        return maxConnections;
+    }
+
+    public void shutdown() {
+        if (closed) return;
+        closed = true;
+        scheduler.execute(() -> {
+            for (AccountSession account : accounts.values()) {
+                stopInternal(account, "Minecraft client is closing.");
+            }
+            scheduler.shutdown();
+            resourcePackExecutor.shutdownNow();
+        });
+    }
+
+    private void startSelectedInternal(List<String> requested, InetSocketAddress address) {
+        int active = activeCount();
+        int started = 0;
+        for (String username : requested) {
+            if (active >= maxConnections) break;
+            AccountSession account = accounts.get(username);
+            if (account == null || account.isActive()) continue;
+            startOne(account, address);
+            active++;
+            started++;
+        }
+
+        if (started == 0) {
+            notifyStatus("لم يتم تشغيل حساب جديد. المتصل حاليًا " + active + "/" + maxConnections
+                    + " أو لم تختر حسابات جديدة.");
+        } else {
+            notifyStatus("بدأ الاتصال بـ " + started + " حساب/حسابات. الحد الحالي " + maxConnections + ".");
+        }
+    }
+
+    private void startOne(AccountSession account, InetSocketAddress address) {
+        stopInternal(account, "Replacing previous connection.");
+        account.state = "Connecting";
+        account.lastMessage = "جارٍ الاتصال بـ " + address.getHostString() + ":" + address.getPort();
+        account.homeState = HomeState.OFF;
+        account.loggedIn = false;
+        account.homeRetries = 0;
+        account.updatedAt = System.currentTimeMillis();
+        trace(account, "CONNECTING to " + address);
+
+        try {
+            MinecraftProtocol protocol = new MinecraftProtocol(account.username);
+            ClientSession nextSession = ClientNetworkSessionFactory.factory()
+                    .setRemoteSocketAddress(address)
+                    .setProtocol(protocol)
+                    .create();
+
+            nextSession.setFlag(MinecraftConstants.SESSION_SERVICE_KEY, new SessionService());
+            account.connection = nextSession;
+
+            nextSession.addListener(new SessionAdapter() {
+                @Override
+                public void packetReceived(Session source, Packet packet) {
+                    scheduler.execute(() -> {
+                        if (!closed && account.connection == source) {
+                            handlePacket(account, source, packet);
+                        }
+                    });
+                }
+
+                @Override
+                public void disconnected(DisconnectedEvent event) {
+                    scheduler.execute(() -> {
+                        if (account.connection == nextSession) {
+                            account.connection = null;
+                            account.loggedIn = false;
+                            account.homeState = HomeState.OFF;
+                            account.state = "Disconnected";
+                            account.lastMessage = "Disconnected: " + plainReason(event.getReason());
+                            account.updatedAt = System.currentTimeMillis();
+                            trace(account, account.lastMessage);
+                        }
+                    });
+                }
+            });
+
+            scheduler.schedule(() -> {
+                if (account.connection == nextSession && !account.loggedIn && "Connecting".equals(account.state)) {
+                    account.state = "Error";
+                    account.lastMessage = "انتهت مهلة الاتصال قبل تسجيل الدخول.";
+                    trace(account, account.lastMessage);
+                    nextSession.disconnect(Component.text("Login timeout."));
+                    account.connection = null;
+                }
+            }, 35L, TimeUnit.SECONDS);
+
+            nextSession.connect();
+        } catch (Exception exception) {
+            account.connection = null;
+            account.state = "Error";
+            account.lastMessage = "فشل الاتصال: " + safeMessage(exception);
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, account.lastMessage);
+        }
+    }
+
+    private void handlePacket(AccountSession account, Session source, Packet packet) {
+        if (packet instanceof ClientboundResourcePackPushPacket packPacket) {
+            handleResourcePack(account, source, packPacket);
+            return;
+        }
+
+        if (packet instanceof ClientboundLoginPacket) {
+            account.loggedIn = true;
+            account.state = "Online";
+            account.lastMessage = "تم تسجيل الدخول إلى السيرفر.";
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, "LOGIN COMPLETE");
+            return;
+        }
+
+        if (packet instanceof ClientboundSystemChatPacket chatPacket) {
+            handleServerMessage(account, PLAIN_TEXT.serialize(chatPacket.getContent()));
+            return;
+        }
+
+        if (packet instanceof ClientboundDisguisedChatPacket chatPacket) {
+            handleServerMessage(account, PLAIN_TEXT.serialize(chatPacket.getMessage()));
+            return;
+        }
+
+        if (packet instanceof ClientboundPlayerChatPacket chatPacket) {
+            String message = chatPacket.getUnsignedContent() == null
+                    ? chatPacket.getContent()
+                    : PLAIN_TEXT.serialize(chatPacket.getUnsignedContent());
+            handleServerMessage(account, message);
+            return;
+        }
+
+        if (packet instanceof ClientboundOpenScreenPacket openScreenPacket) {
+            if (account.homeState == HomeState.WAITING_FOR_MENU) {
+                account.homeContainerId = openScreenPacket.getContainerId();
+                account.homeStateId = 0;
+                account.homeMenuOpenedAt = System.currentTimeMillis();
+                account.homeItemsSeen = false;
+                trace(account, "HOME MENU OPENED: container " + account.homeContainerId);
+            }
+            return;
+        }
+
+        if (packet instanceof ClientboundContainerSetContentPacket contentPacket) {
+            handleContainerContents(account, contentPacket);
+            return;
+        }
+
+        if (packet instanceof ClientboundContainerSetSlotPacket slotPacket) {
+            handleContainerSlot(account, slotPacket);
+        }
+    }
+
+    private void handleServerMessage(AccountSession account, String rawMessage) {
+        String message = rawMessage == null ? "" : rawMessage.trim();
+        if (message.isEmpty()) return;
+        account.lastMessage = message;
+        account.updatedAt = System.currentTimeMillis();
+        trace(account, "SERVER: " + message);
+    }
+
+    private void handleContainerContents(AccountSession account, ClientboundContainerSetContentPacket packet) {
+        if (account.homeState != HomeState.WAITING_FOR_MENU
+                || packet.getContainerId() != account.homeContainerId) return;
+
+        account.homeStateId = packet.getStateId();
+        account.homeItemsSeen = true;
+        org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack[] items = packet.getItems();
+        if (items == null) return;
+
+        for (int slot = 0; slot < items.length; slot++) {
+            org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack item = items[slot];
+            if (item != null && BED_ITEM_IDS.contains(item.getId())) {
+                clickHomeBed(account, slot);
+                return;
+            }
+        }
+    }
+
+    private void handleContainerSlot(AccountSession account, ClientboundContainerSetSlotPacket packet) {
+        if (account.homeState != HomeState.WAITING_FOR_MENU
+                || packet.getContainerId() != account.homeContainerId) return;
+
+        account.homeStateId = packet.getStateId();
+        org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack item = packet.getItem();
+        if (item != null && BED_ITEM_IDS.contains(item.getId())) {
+            clickHomeBed(account, packet.getSlot());
+        }
+    }
+
+    private void clickHomeBed(AccountSession account, int slot) {
+        if (account.homeState != HomeState.WAITING_FOR_MENU || account.connection == null
+                || account.homeContainerId < 0) return;
+
+        try {
+            account.connection.send(new ServerboundContainerClickPacket(
+                    account.homeContainerId,
+                    account.homeStateId,
+                    slot,
+                    ContainerActionType.CLICK_ITEM,
+                    ClickItemAction.LEFT_CLICK,
+                    null,
+                    Map.of()
+            ));
+            account.homeState = HomeState.CLOSING_MENU;
+            account.homeDeadline = System.currentTimeMillis() + MENU_CLOSE_DELAY_MS;
+            account.homeRetries = 0;
+            account.lastMessage = "تم الضغط على السرير في القائمة.";
+            trace(account, "HOME BED CLICKED: slot " + slot);
+        } catch (RuntimeException exception) {
+            stopHomeLoop(account, "فشل الضغط على السرير: " + safeMessage(exception));
+        }
+    }
+
+    private void tickHomeLoops() {
+        if (closed) return;
+        long now = System.currentTimeMillis();
+        for (AccountSession account : accounts.values()) {
+            if (!account.homeLoopEnabled() || account.connection == null || !account.loggedIn) continue;
+
+            if (account.homeState == HomeState.WAITING_FOR_MENU && now >= account.homeDeadline) {
+                if (account.homeContainerId >= 0) {
+                    closeContainer(account);
+                }
+                account.homeRetries++;
+                if (account.homeRetries > MAX_HOME_RETRIES) {
+                    stopHomeLoop(account, "لم يظهر سرير في قائمة /home بعد عدة محاولات. تم إيقاف Home Loop.");
+                } else {
+                    account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/" + MAX_HOME_RETRIES;
+                    requestHome(account);
+                }
+            } else if (account.homeState == HomeState.CLOSING_MENU && now >= account.homeDeadline) {
+                closeContainer(account);
+                account.homeState = HomeState.WAITING_FOR_NEXT;
+                account.homeDeadline = now + HOME_REPEAT_MS;
+                account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد 8 ثوانٍ.";
+            } else if (account.homeState == HomeState.WAITING_FOR_NEXT && now >= account.homeDeadline) {
+                requestHome(account);
+            }
+        }
+    }
+
+    private void requestHome(AccountSession account) {
+        if (account.connection == null || !account.connection.isConnected() || !account.loggedIn) {
+            stopHomeLoop(account, "الاتصال غير جاهز لإرسال /home.");
+            return;
+        }
+        try {
+            account.connection.send(new ServerboundChatCommandPacket("home"));
+            account.homeState = HomeState.WAITING_FOR_MENU;
+            account.homeContainerId = -1;
+            account.homeStateId = 0;
+            account.homeItemsSeen = false;
+            account.homeDeadline = System.currentTimeMillis() + HOME_RETRY_MS;
+            account.lastMessage = "تم إرسال /home. في انتظار قائمة السرير...";
+            account.updatedAt = System.currentTimeMillis();
+            trace(account, "HOME LOOP: sent /home");
+        } catch (RuntimeException exception) {
+            stopHomeLoop(account, "فشل إرسال /home: " + safeMessage(exception));
+        }
+    }
+
+    private void closeContainer(AccountSession account) {
+        if (account.connection == null || account.homeContainerId < 0) return;
+        try {
+            account.connection.send(new ServerboundContainerClosePacket(account.homeContainerId));
+        } catch (RuntimeException exception) {
+            trace(account, "Could not close home menu: " + safeMessage(exception));
+        }
+        account.homeContainerId = -1;
+    }
+
+    private void stopHomeLoop(AccountSession account, String reason) {
+        closeContainer(account);
+        account.homeState = HomeState.OFF;
+        account.homeRetries = 0;
+        account.lastMessage = reason;
+        account.updatedAt = System.currentTimeMillis();
+        trace(account, "HOME LOOP STOPPED: " + reason);
+        notifyStatus(account.username + ": " + reason);
+    }
+
+    private void handleResourcePack(AccountSession account, Session source, ClientboundResourcePackPushPacket packet) {
+        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.ACCEPTED));
+        resourcePackExecutor.execute(() -> {
+            Path downloadedFile = null;
+            try {
+                URI uri = URI.create(packet.getUrl());
+                String scheme = uri.getScheme();
+                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                    throw new IOException("Resource pack URL must use HTTP or HTTPS.");
+                }
+
+                HttpRequest request = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofSeconds(90))
+                        .header("User-Agent", "HomeLoop-MultiAccount/1.0")
+                        .GET()
+                        .build();
+                HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    response.body().close();
+                    throw new IOException("Resource pack download returned HTTP " + response.statusCode());
+                }
+
+                downloadedFile = Files.createTempFile("homeloop-account-pack-", ".zip");
+                MessageDigest digest = MessageDigest.getInstance("SHA-1");
+                long total = 0L;
+                try (InputStream input = response.body();
+                     OutputStream output = Files.newOutputStream(downloadedFile)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        total += read;
+                        if (total > MAX_RESOURCE_PACK_BYTES) {
+                            throw new IOException("Resource pack exceeds the 128 MiB safety limit.");
+                        }
+                        digest.update(buffer, 0, read);
+                        output.write(buffer, 0, read);
+                    }
+                }
+
+                String expectedHash = packet.getHash() == null ? "" : packet.getHash().trim().toLowerCase(Locale.ROOT);
+                String actualHash = HexFormat.of().formatHex(digest.digest());
+                if (!expectedHash.isEmpty() && !expectedHash.equals(actualHash)) {
+                    throw new IOException("Resource pack SHA-1 mismatch.");
+                }
+
+                long bytes = total;
+                scheduler.execute(() -> {
+                    if (account.connection == source && source.isConnected()) {
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.DOWNLOADED));
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.SUCCESSFULLY_LOADED));
+                        account.lastMessage = "تم تحميل حزمة موارد السيرفر (" + bytes + " بايت).";
+                        account.updatedAt = System.currentTimeMillis();
+                        trace(account, account.lastMessage);
+                    }
+                });
+            } catch (Exception exception) {
+                scheduler.execute(() -> {
+                    if (account.connection == source) {
+                        source.send(new ServerboundResourcePackPacket(packet.getId(), ResourcePackStatus.FAILED_DOWNLOAD));
+                        account.lastMessage = "فشل تحميل حزمة الموارد: " + safeMessage(exception);
+                        account.updatedAt = System.currentTimeMillis();
+                        trace(account, account.lastMessage);
+                    }
+                });
+            } finally {
+                if (downloadedFile != null) {
+                    try {
+                        Files.deleteIfExists(downloadedFile);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    private void stopInternal(AccountSession account, String reason) {
+        if (account == null) return;
+        ClientSession oldSession = account.connection;
+        account.connection = null;
+        account.loggedIn = false;
+        account.homeState = HomeState.OFF;
+        account.homeContainerId = -1;
+        account.homeRetries = 0;
+        if (oldSession != null && oldSession.isConnected()) {
+            oldSession.disconnect(Component.text(reason));
+        }
+        account.state = "Stopped";
+        account.lastMessage = reason;
+        account.updatedAt = System.currentTimeMillis();
+        trace(account, "STOPPED: " + reason);
+    }
+
+    private void trace(AccountSession account, String message) {
+        String line = "[" + account.username + "] " + message;
+        try {
+            Files.createDirectories(debugFile.getParent());
+            Files.writeString(debugFile, line + System.lineSeparator(), StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void notifyStatus(String message) {
+        statusConsumer.accept(message);
+    }
+
+    private static int clampLimit(int limit) {
+        return Math.max(1, Math.min(HARD_MAX_CONNECTIONS, limit));
+    }
+
+    private static List<String> normalizeSelection(Collection<String> selected) {
+        if (selected == null || selected.isEmpty()) return List.of();
+        Set<String> allowed = new HashSet<>(ACCOUNTS);
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String username : selected) {
+            if (username != null && allowed.contains(username)) unique.add(username);
+        }
+        return new ArrayList<>(unique);
+    }
+
+    private static String normalizeUsername(String username) {
+        return username != null && ACCOUNTS.contains(username) ? username : null;
+    }
+
+    private static String normalizeCommand(String command) {
+        if (command == null) return null;
+        String value = command.trim();
+        while (value.startsWith("/")) value = value.substring(1);
+        if (value.isEmpty() || value.length() > 256 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
+            return null;
+        }
+        return value;
+    }
+
+    private static Set<Integer> createBedItemIds() {
+        List<net.minecraft.item.Item> beds = List.of(
+                Items.WHITE_BED, Items.ORANGE_BED, Items.MAGENTA_BED, Items.LIGHT_BLUE_BED,
+                Items.YELLOW_BED, Items.LIME_BED, Items.PINK_BED, Items.GRAY_BED,
+                Items.LIGHT_GRAY_BED, Items.CYAN_BED, Items.PURPLE_BED, Items.BLUE_BED,
+                Items.BROWN_BED, Items.GREEN_BED, Items.RED_BED, Items.BLACK_BED
+        );
+        Set<Integer> ids = new HashSet<>();
+        for (net.minecraft.item.Item bed : beds) {
+            ids.add(Registries.ITEM.getRawId(bed));
+        }
+        return Collections.unmodifiableSet(ids);
+    }
+
+    private static InetSocketAddress parseAddress(String value) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("Server address is empty.");
+        String input = value.trim();
+        String parsedHost = input;
+        int parsedPort = 25565;
+
+        if (input.startsWith("[")) {
+            int closingBracket = input.indexOf(']');
+            if (closingBracket < 0) throw new IllegalArgumentException("Invalid IPv6 address.");
+            parsedHost = input.substring(1, closingBracket);
+            if (closingBracket + 1 < input.length() && input.charAt(closingBracket + 1) == ':') {
+                parsedPort = Integer.parseInt(input.substring(closingBracket + 2));
+            }
+        } else {
+            int colon = input.lastIndexOf(':');
+            if (colon > 0 && input.indexOf(':') == colon) {
+                parsedHost = input.substring(0, colon);
+                parsedPort = Integer.parseInt(input.substring(colon + 1));
+            }
+        }
+
+        if (parsedHost.isBlank() || parsedPort < 1 || parsedPort > 65535) {
+            throw new IllegalArgumentException("Invalid server address or port.");
+        }
+        return new InetSocketAddress(parsedHost, parsedPort);
+    }
+
+    private static String plainReason(Component reason) {
+        try {
+            return reason == null ? "Connection closed." : PLAIN_TEXT.serialize(reason);
+        } catch (RuntimeException ignored) {
+            return "Connection closed.";
+        }
+    }
+
+    private static String safeMessage(Throwable throwable) {
+        String message = throwable.getMessage();
+        return message == null || message.isBlank()
+                ? throwable.getClass().getSimpleName()
+                : message;
+    }
+
+    private static final class AccountSession {
+        private final String username;
+        private volatile ClientSession connection;
+        private volatile String state = "Stopped";
+        private volatile String lastMessage = "لم يبدأ الاتصال بعد.";
+        private volatile boolean loggedIn;
+        private volatile HomeState homeState = HomeState.OFF;
+        private volatile int homeContainerId = -1;
+        private volatile int homeStateId;
+        private volatile int homeRetries;
+        private volatile long homeDeadline;
+        private volatile long homeMenuOpenedAt;
+        private volatile boolean homeItemsSeen;
+        private volatile long updatedAt;
+
+        private AccountSession(String username) {
+            this.username = username;
+        }
+
+        private boolean homeLoopEnabled() {
+            return homeState != HomeState.OFF;
+        }
+
+        private boolean isActive() {
+            return "Connecting".equals(state) || "Online".equals(state);
+        }
+    }
+}
