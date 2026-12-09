@@ -319,7 +319,10 @@ public final class MultiAccountManager {
     public String shortStatus(String username) {
         AccountSession account = accounts.get(username);
         if (account == null) return "—";
-        if ("Online".equals(account.state)) return account.homeState == HomeState.OFF ? "ONLINE" : "HOME";
+        if ("Online".equals(account.state)) {
+            if (account.joinState != JoinState.OFF) return "JOIN";
+            return account.homeState == HomeState.OFF ? "ONLINE" : "HOME";
+        }
         if ("Connecting".equals(account.state)) return "…";
         if ("Error".equals(account.state)) return "ERROR";
         return "OFF";
@@ -680,7 +683,6 @@ public final class MultiAccountManager {
                     null,
                     Map.of()
             ));
-            expectedSession.send(new ServerboundContainerClosePacket(account.joinContainerId));
             account.joinState = JoinState.WAITING_FOR_ENTRY;
             account.joinDeadline = System.currentTimeMillis() + 45_000L;
             account.lastMessage = "تم اختيار Emerald. في انتظار تأكيد دخول المود من السيرفر.";
