@@ -18,7 +18,7 @@ public final class AccountManagerScreen extends Screen {
     private final Map<String, ButtonWidget> accountButtons = new HashMap<>();
 
     private String focusedAccount = MultiAccountManager.ACCOUNTS.getFirst();
-    private int maxActive = 5;
+    private int maxActive = 10;
     private int panelX;
     private int panelY;
     private int panelWidth;
@@ -75,7 +75,7 @@ public final class AccountManagerScreen extends Screen {
         addDrawableChild(maxLabelButton);
 
         addDrawableChild(ButtonWidget.builder(Text.literal("+"), b -> {
-            maxActive = Math.min(5, maxActive + 1);
+            maxActive = Math.min(10, maxActive + 1);
             updateLimitButton();
         }).dimensions(center + 77, panelY + 163, 28, 20).build());
 
@@ -103,11 +103,16 @@ public final class AccountManagerScreen extends Screen {
         addDrawableChild(ButtonWidget.builder(Text.literal("إرسال"), b -> sendCommand())
                 .dimensions(panelX + panelWidth - 106, commandY, 94, 22).build());
 
+        int splitWidth = (panelWidth - 30) / 2;
         homeLoopButton = ButtonWidget.builder(homeLoopLabel(), b -> {
             manager.toggleHomeLoop(focusedAccount);
             updateHomeLoopButton();
-        }).dimensions(panelX + 12, panelY + 254, panelWidth - 24, 22).build();
+        }).dimensions(panelX + 12, panelY + 254, splitWidth, 22).build();
         addDrawableChild(homeLoopButton);
+
+        addDrawableChild(ButtonWidget.builder(Text.literal("فتح تحكم الحساب"), b -> {
+            this.client.setScreen(new AccountControlScreen(this, manager, focusedAccount, serverAddress));
+        }).dimensions(panelX + 18 + splitWidth, panelY + 254, splitWidth, 22).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("إلغاء التحديد"), b -> {
             selected.clear();
@@ -133,7 +138,7 @@ public final class AccountManagerScreen extends Screen {
     }
 
     private Text limitLabel() {
-        return Text.literal("حد الحسابات: " + maxActive + " / 5");
+        return Text.literal("حد الحسابات: " + maxActive + " / 10");
     }
 
     private Text homeLoopLabel() {
