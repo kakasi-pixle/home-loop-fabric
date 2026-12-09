@@ -65,7 +65,9 @@ import java.util.function.Consumer;
 
 public final class AltCycleManager {
     private static final String REGISTRATION_COMMAND = "/reg kilo kilo";
-    private static final String TPA_COMMAND = "/essentials:tpa mr_nelo";
+    private static final String SHOP_COMMAND = "/shop";
+    private static final String TPA_ESSENTIALS_COMMAND = "/essentials:tpa mr_nelo";
+    private static final String TPA_COMMAND = "/tpa mr_nelo";
     private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
     private static final String USERNAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -82,7 +84,7 @@ public final class AltCycleManager {
     private static final long TPA_FIRST_DELAY_MS = 8_000L;
     private static final long TPA_REPEAT_INTERVAL_MS = 8_000L;
     private static final long TPA_FINAL_WAIT_MS = 10_000L;
-    private static final int MAX_TPA_ATTEMPTS = 1;
+    private static final int MAX_TPA_ATTEMPTS = 2;
     private static final long TPA_REJECTED_WAIT_MS = 10_000L;
     private static final long BATCH_BREAK_MS = 40_000L;
     private static final long ACCOUNT_SWITCH_DELAY_MS = 2_000L;
@@ -153,6 +155,7 @@ public final class AltCycleManager {
     private int tpaAttemptsSent;
     private String lastTpaResponse = "";
     private String lastTpaResponseSource = "";
+    private String activeDiagnosticCommand = "";
     private ScheduledFuture<?> tpaRetryFuture;
     private ScheduledFuture<?> tpaFinishFuture;
 
@@ -511,11 +514,11 @@ public final class AltCycleManager {
         lastTpaResponse = response;
         lastTpaResponseSource = source;
 
-        String commandLine = "COMMAND SENT: " + TPA_COMMAND;
+        String commandLine = "COMMAND SENT: " + activeDiagnosticCommand;
         String responseLine = "FULL SERVER RESPONSE (" + source + "): " + response;
         status.accept(commandLine);
         status.accept(responseLine);
-        trace("TPA SERVER RESPONSE: command=[" + TPA_COMMAND + "] source=[" + source
+        trace("SERVER RESPONSE: command=[" + activeDiagnosticCommand + "] source=[" + source
                 + "] full_message=[" + response + "]");
 
         if (isVerificationMessage(lowerMessage)) {
@@ -542,7 +545,7 @@ public final class AltCycleManager {
             return;
         }
 
-        if (isUnknownCommandMessage(lowerMessage)) {
+        if (isUnknownCommandMessage(lowerMessage) && TPA_COMMAND.equals(activeDiagnosticCommand)) {
             tpaCommandRejected = true;
             cancelPendingTpaRetry();
 
@@ -673,51 +676,60 @@ public final class AltCycleManager {
 
         teleportDetected = true;
         cancelStageTimeout();
-        String message = "Destination entry confirmed (" + detectedBy + "). One /essentials:tpa diagnostic attempt in 8 seconds.";
+        String message = "Destination entry confirmed (" + detectedBy + "). Sending /shop first, then testing /essentials:tpa and /tpa.";
         status.accept(message);
         trace(message);
         ClientSession selectedSession = session;
-        scheduler.schedule(() -> sendTpaAttempt(selectedSession), TPA_FIRST_DELAY_MS, TimeUnit.MILLISECONDS);
+        scheduler.schedule(() -> sendShopDiagnostic(selectedSession), 2_000L, TimeUnit.MILLISECONDS);
+    }
+
+    private void sendShopDiagnostic(ClientSession selectedSession) {
+        if (!running || session != selectedSession || stage != Stage.WAITING_TPA
+                || tpaCommandRejected || tpaContextLost) return;
+        if (!selectedSession.isConnected()) {
+            fail("Connection closed before the /shop diagnostic could be sent.");
+            return;
+        }
+        try {
+            activeDiagnosticCommand = SHOP_COMMAND;
+            sendChatCommand(selectedSession, SHOP_COMMAND);
+            tpaSent = true;
+            status.accept("Diagnostic 1/3 sent: /shop. Waiting 3 seconds before the first TPA syntax test.");
+            trace("DIAGNOSTIC COMMAND SENT: /shop");
+            scheduler.schedule(() -> sendTpaAttempt(selectedSession), 3_000L, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException exception) {
+            fail("Could not send /shop diagnostic: " + safeMessage(exception));
+        }
     }
 
     private void sendTpaAttempt(ClientSession selectedSession) {
         if (!running || session != selectedSession || stage != Stage.WAITING_TPA
                 || tpaCommandRejected || tpaContextLost
                 || (tpaCommandTreeSeen && !tpaCommandListed)
-                || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) {
-            return;
-        }
-
+                || tpaAttemptsSent >= MAX_TPA_ATTEMPTS) return;
         if (selectedSession == null || !selectedSession.isConnected()) {
-            fail("Connection closed before the next /tpa mr_nelo attempt could be sent.");
+            fail("Connection closed before the next TPA syntax test could be sent.");
             return;
         }
-
+        String command = tpaAttemptsSent == 0 ? TPA_ESSENTIALS_COMMAND : TPA_COMMAND;
         try {
-            sendChatCommand(selectedSession, TPA_COMMAND);
-            tpaSent = true;
+            activeDiagnosticCommand = command;
+            sendChatCommand(selectedSession, command);
             tpaAttemptsSent++;
-
-            String sent = "Sent " + TPA_COMMAND + " from " + currentUsername
-                    + " (" + tpaAttemptsSent + "/" + MAX_TPA_ATTEMPTS + ").";
+            String sent = "TPA syntax test " + tpaAttemptsSent + "/" + MAX_TPA_ATTEMPTS
+                    + " sent: " + command + " from " + currentUsername + ".";
             status.accept(sent);
-            trace(sent);
-
+            trace("DIAGNOSTIC COMMAND SENT: " + command + " (" + tpaAttemptsSent + "/" + MAX_TPA_ATTEMPTS + ")");
             if (tpaAttemptsSent < MAX_TPA_ATTEMPTS) {
-                tpaRetryFuture = scheduler.schedule(
-                        () -> sendTpaAttempt(selectedSession),
-                        TPA_REPEAT_INTERVAL_MS,
-                        TimeUnit.MILLISECONDS
-                );
+                tpaRetryFuture = scheduler.schedule(() -> sendTpaAttempt(selectedSession),
+                        TPA_REPEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 return;
             }
-
-            String finishedSending = "One /essentials:tpa attempt sent. Keeping the session open for 10 seconds to capture the server response.";
-            status.accept(finishedSending);
-            trace(finishedSending);
+            status.accept("Both TPA syntax tests sent. Keeping the session open for 10 seconds to capture replies.");
+            trace("Both TPA syntax tests sent. Waiting 10 seconds for server replies.");
             scheduleTpaFinish(selectedSession, TPA_FINAL_WAIT_MS);
         } catch (RuntimeException exception) {
-            fail("Could not send /essentials:tpa mr_nelo: " + safeMessage(exception));
+            fail("Could not send " + command + ": " + safeMessage(exception));
         }
     }
 
@@ -912,6 +924,7 @@ public final class AltCycleManager {
         tpaCommandRejected = false;
         tpaContextLost = false;
         tpaAttemptsSent = 0;
+        activeDiagnosticCommand = "";
         lastTpaResponse = "";
         lastTpaResponseSource = "";
         tpaRetryFuture = null;
