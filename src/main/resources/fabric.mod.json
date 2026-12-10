@@ -3,7 +3,7 @@
   "id": "homeloop",
   "version": "${version}",
   "name": "Home Loop",
-  "description": "Client-side home menu automation and same-window offline account control.",
+  "description": "Client-side Auto Home automation with configurable timing and Home on Death.",
   "authors": ["Shawarma"],
   "environment": "client",
   "entrypoints": {
@@ -11,9 +11,6 @@
       "com.shawarma.homeloop.HomeLoopClient"
     ]
   },
-  "mixins": [
-    "homeloop.mixins.json"
-  ],
   "depends": {
     "fabricloader": ">=0.18.1",
     "minecraft": "1.21.11",
