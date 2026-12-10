@@ -1,20 +1,20 @@
-# Home Loop + Alt Manager (Fabric 1.21.11)
+# Home Loop — Fabric 1.21.11
 
-## Alt Manager diagnostic build 1.1.5
-- Starts one test connection only, then stops after the single TPA attempt.
-- After selecting fixed selector slot 39, it waits for a destination-entry signal: a server teleport/welcome message or successful resource-pack download and acknowledgement.
-- A generic player-position packet alone is not treated as final entry because it may occur while the server is still queueing the player.
-- When entry is confirmed, the manager immediately queues `/tpa mr_nelo`.
-- The displayed command includes `/`; the Minecraft 1.21.11 `chat_command` packet payload correctly omits it and contains `tpa mr_nelo`.
-- Keeps the test account connected for 15 seconds after queueing the command.
-- Server messages are converted to readable plain text and saved in `config/homeloop-alt-debug.log`.
-- The log records the outgoing command, its protocol payload, and all server messages received during the response window.
-- If no entry signal arrives within 30 seconds after clicking slot 39, the test stops without sending TPA.
+Single-account client mod for the Minecraft player currently active in the game window.
 
-## F8 controls
-- First press: start the single-account diagnostic.
-- Second press: enable live diagnostics in game chat and the Java console.
-- Third press: stop the test immediately.
+## Features
+- `=` toggles Auto Home.
+- `F7` opens Auto Home Settings.
+- Adjustable Home cooldown, bed-click delay, menu wait, retry delay, close delay, and death delay.
+- Timing controls use 0.1-second increments.
+- Optional Home on Death with a configurable initial delay and retry.
+- Compact settings UI with adjustable GUI size.
+- Console log with a persistent total count of `/home` sends.
+- Quick commands: `/sethome home` and `/delhome home`.
+- Settings are saved in `.minecraft/config/homeloop-auto-home.properties`.
+
+## Account scope
+This mod only controls the account already logged into the current Minecraft window. It has no alt-account list, background account connections, account switching, or account manager.
 
 ## Build
 Java 21, Minecraft 1.21.11, Fabric Loader and Fabric API.

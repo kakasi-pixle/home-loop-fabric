@@ -1,7 +1,5 @@
 {
-  "key.homeloop.toggle": "Toggle Home Loop",
-  "key.homeloop.account_manager": "Open Account Center",
-  "key.homeloop.return_main": "Return to main account",
-  "key.homeloop.settings": "Open Auto Home Settings",
+  "key.homeloop.toggle": "تشغيل / إيقاف Auto Home",
+  "key.homeloop.settings": "إعدادات Auto Home",
   "key.categories.homeloop.general": "Home Loop"
 }

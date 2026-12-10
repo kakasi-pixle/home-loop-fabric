@@ -25,5 +25,5 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: home-loop-fabric-1.21.11-1.6.0
-          path: build/libs/*-1.6.0.jar
+          name: home-loop-fabric-1.21.11-1.7.0
+          path: build/libs/*-1.7.0.jar
