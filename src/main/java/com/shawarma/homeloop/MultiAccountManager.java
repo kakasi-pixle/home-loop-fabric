@@ -25,6 +25,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.Clientbound
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundSetHealthPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetContentPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenScreenPacket;
@@ -624,6 +625,11 @@ public final class MultiAccountManager {
             return;
         }
 
+        if (packet instanceof ClientboundSetHealthPacket healthPacket) {
+            handleAccountHealth(account, healthPacket.getHealth());
+            return;
+        }
+
         if (packet instanceof ClientboundSystemChatPacket chatPacket) {
             handleServerMessage(account, PLAIN_TEXT.serialize(chatPacket.getContent()));
             return;
@@ -669,6 +675,30 @@ public final class MultiAccountManager {
         if (packet instanceof ClientboundContainerSetSlotPacket slotPacket) {
             handleContainerSlot(account, slotPacket);
         }
+    }
+
+    private void handleAccountHealth(AccountSession account, float health) {
+        if (health > 0.0F) {
+            account.deathObserved = false;
+            return;
+        }
+        if (!AutoHomeConfig.homeOnDeathEnabled || account.deathObserved
+                || account.connection == null || !account.loggedIn) return;
+
+        account.deathObserved = true;
+        account.deathHomePending = true;
+        account.deathHomeAttempts = 1;
+        ClientSession expectedSession = account.connection;
+        account.lastMessage = "Death detected. /home scheduled after "
+                + AutoHomeConfig.deathDelaySeconds + " sec.";
+        trace(account, account.lastMessage);
+
+        scheduler.schedule(() -> {
+            if (closed || account.connection != expectedSession || !expectedSession.isConnected()
+                    || !account.loggedIn || !account.deathHomePending) return;
+            requestHome(account);
+            notifyStatus(account.username + " مات؛ تم إرسال /home تلقائيًا.");
+        }, AutoHomeConfig.deathDelayMs(), TimeUnit.MILLISECONDS);
     }
 
     private void handleServerMessage(AccountSession account, String rawMessage) {
@@ -819,27 +849,51 @@ public final class MultiAccountManager {
                 }
             }
 
-            if (!account.homeLoopEnabled() || account.connection == null || !account.loggedIn) continue;
+            if ((!account.homeLoopEnabled() && !account.deathHomePending)
+                    || account.connection == null || !account.loggedIn) continue;
 
             if (account.homeState == HomeState.WAITING_FOR_MENU && now >= account.homeDeadline) {
                 if (account.homeContainerId >= 0) {
                     closeContainer(account);
                 }
-                account.homeRetries++;
-                if (account.homeRetries > MAX_HOME_RETRIES) {
-                    stopHomeLoop(account, "لم يظهر سرير في قائمة /home بعد عدة محاولات. تم إيقاف Home Loop.");
+                if (account.deathHomePending) {
+                    if (account.deathHomeAttempts < 2) {
+                        account.deathHomeAttempts++;
+                        account.lastMessage = "Death Home لم يفتح القائمة؛ إعادة المحاولة 2/2.";
+                        trace(account, account.lastMessage);
+                        requestHome(account);
+                    } else {
+                        account.deathHomePending = false;
+                        account.homeState = HomeState.OFF;
+                        account.lastMessage = "Death Home انتهى بعد محاولتين.";
+                        trace(account, account.lastMessage);
+                        notifyStatus(account.username + ": " + account.lastMessage);
+                    }
                 } else {
-                    account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/" + MAX_HOME_RETRIES;
-                    requestHome(account);
+                    account.homeRetries++;
+                    if (account.homeRetries > MAX_HOME_RETRIES) {
+                        stopHomeLoop(account, "لم يظهر سرير في قائمة /home بعد عدة محاولات. تم إيقاف Home Loop.");
+                    } else {
+                        account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/" + MAX_HOME_RETRIES;
+                        requestHome(account);
+                    }
                 }
             } else if (account.homeState == HomeState.WAITING_FOR_BED_CLICK && now >= account.homeDeadline) {
                 clickHomeBed(account, account.homePendingBedSlot);
             } else if (account.homeState == HomeState.CLOSING_MENU && now >= account.homeDeadline) {
                 closeContainer(account);
-                account.homeState = HomeState.WAITING_FOR_NEXT;
-                account.homeDeadline = now + AutoHomeConfig.cooldownMs();
-                account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد "
-                        + AutoHomeConfig.cooldownSeconds + " ثانية.";
+                if (account.deathHomePending) {
+                    account.deathHomePending = false;
+                    account.deathHomeAttempts = 0;
+                    account.homeState = HomeState.OFF;
+                    account.lastMessage = "تم تنفيذ Home on Death للحساب.";
+                    trace(account, account.lastMessage);
+                } else {
+                    account.homeState = HomeState.WAITING_FOR_NEXT;
+                    account.homeDeadline = now + AutoHomeConfig.cooldownMs();
+                    account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد "
+                            + AutoHomeConfig.cooldownSeconds + " ثانية.";
+                }
             } else if (account.homeState == HomeState.WAITING_FOR_NEXT && now >= account.homeDeadline) {
                 requestHome(account);
             }
@@ -905,6 +959,9 @@ public final class MultiAccountManager {
             account.homeDeadline = System.currentTimeMillis()
                     + AutoHomeConfig.waitMs() + AutoHomeConfig.retryMs();
             account.homePressCount++;
+            AutoHomeConfig.homePressCount++;
+            AutoHomeConfig.save();
+            HomeLoopClient.addLog("[Stat] " + account.username + " /home · total " + AutoHomeConfig.homePressCount);
             account.lastMessage = "تم إرسال /home رقم " + account.homePressCount
                     + ". انتظار القائمة ثم إعادة المحاولة بعد "
                     + AutoHomeConfig.retrySeconds + " ثانية عند الفشل.";
@@ -931,6 +988,8 @@ public final class MultiAccountManager {
         closeContainer(account);
         account.homeState = HomeState.OFF;
         account.homeRetries = 0;
+        account.deathHomePending = false;
+        account.deathHomeAttempts = 0;
         account.lastMessage = reason;
         account.updatedAt = System.currentTimeMillis();
         trace(account, "HOME LOOP STOPPED: " + reason);
@@ -1023,6 +1082,10 @@ public final class MultiAccountManager {
         account.joinDeadline = 0L;
         account.homeContainerId = -1;
         account.homeRetries = 0;
+        account.deathObserved = false;
+        account.deathHomePending = false;
+        account.deathHomeAttempts = 0;
+        account.homePendingBedSlot = -1;
         if (oldSession != null && oldSession.isConnected()) {
             oldSession.disconnect(Component.text(reason));
         }
@@ -1162,6 +1225,9 @@ public final class MultiAccountManager {
         private volatile long updatedAt;
         private volatile long homePressCount;
         private volatile int homePendingBedSlot = -1;
+        private volatile boolean deathObserved;
+        private volatile boolean deathHomePending;
+        private volatile int deathHomeAttempts;
         private volatile long nextConnectAttemptAt;
         private volatile long nextConnectAllowedAt;
 

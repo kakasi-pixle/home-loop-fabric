@@ -178,7 +178,7 @@ public final class AutoHomeSettingsScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            double current = minimum + getSliderValue() * (maximum - minimum);
+            double current = minimum + value * (maximum - minimum);
             if (percent) {
                 setMessage(Text.literal(label + "  " + Math.round(current * 100.0) + "%"));
             } else {
@@ -188,7 +188,7 @@ public final class AutoHomeSettingsScreen extends Screen {
 
         @Override
         protected void applyValue() {
-            double current = minimum + getSliderValue() * (maximum - minimum);
+            double current = minimum + value * (maximum - minimum);
             consumer.accept(current);
             AutoHomeConfig.save();
             updateMessage();
