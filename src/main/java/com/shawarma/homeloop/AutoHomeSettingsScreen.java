@@ -29,9 +29,11 @@ public final class AutoHomeSettingsScreen extends Screen {
 
     @Override
     protected void init() {
-        scale = AutoHomeConfig.guiScale;
-        panelWidth = scaled(680);
-        panelHeight = scaled(460);
+        double fitWidth = Math.max(0.35, (width - 12.0) / 680.0);
+        double fitHeight = Math.max(0.35, (height - 12.0) / 460.0);
+        scale = Math.min(AutoHomeConfig.guiScale, Math.min(fitWidth, fitHeight));
+        panelWidth = (int) Math.round(680 * scale);
+        panelHeight = (int) Math.round(460 * scale);
         panelX = Math.max(6, (width - panelWidth) / 2);
         panelY = Math.max(6, (height - panelHeight) / 2);
 
@@ -112,9 +114,10 @@ public final class AutoHomeSettingsScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        renderBackground(context, mouseX, mouseY, delta);
-
-        context.fill(0, 0, width, height, 0x8F070B12);
+        // Do not call Screen.renderBackground here: in 1.21.11 it can request
+        // a second blur pass in the same frame and crash with
+        // "Can only blur once per frame". Draw a simple dim overlay instead.
+        context.fill(0, 0, width, height, 0x99070B12);
         context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xF01A222D);
         context.fill(panelX, panelY, panelX + panelWidth, panelY + scaled(3), 0xFF58BFEA);
         context.fill(panelX + scaled(8), panelY + scaled(38),
