@@ -661,6 +661,8 @@ public final class MultiAccountManager {
                 account.homeContainerId = openScreenPacket.getContainerId();
                 account.homeStateId = 0;
                 account.homeMenuOpenedAt = System.currentTimeMillis();
+                account.homeDeadline = Math.max(account.homeDeadline,
+                        account.homeMenuOpenedAt + AutoHomeConfig.waitMs());
                 account.homeItemsSeen = false;
                 trace(account, "HOME MENU OPENED: container " + account.homeContainerId);
             }
@@ -863,9 +865,11 @@ public final class MultiAccountManager {
                 if (account.deathHomePending) {
                     if (account.deathHomeAttempts < 2) {
                         account.deathHomeAttempts++;
-                        account.lastMessage = "Death Home لم يفتح القائمة؛ إعادة المحاولة 2/2.";
+                        account.homeState = HomeState.WAITING_FOR_NEXT;
+                        account.homeDeadline = now + AutoHomeConfig.retryMs();
+                        account.lastMessage = "Death Home لم يفتح القائمة؛ إعادة المحاولة خلال "
+                                + AutoHomeConfig.retrySeconds + " ثانية.";
                         trace(account, account.lastMessage);
-                        requestHome(account);
                     } else {
                         account.deathHomePending = false;
                         account.homeState = HomeState.OFF;
@@ -878,8 +882,11 @@ public final class MultiAccountManager {
                     if (account.homeRetries > MAX_HOME_RETRIES) {
                         stopHomeLoop(account, "لم يظهر سرير في قائمة /home بعد عدة محاولات. تم إيقاف Home Loop.");
                     } else {
-                        account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/" + MAX_HOME_RETRIES;
-                        requestHome(account);
+                        account.homeState = HomeState.WAITING_FOR_NEXT;
+                        account.homeDeadline = now + AutoHomeConfig.retryMs();
+                        account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/"
+                                + MAX_HOME_RETRIES + " بعد " + AutoHomeConfig.retrySeconds + " ثانية.";
+                        trace(account, account.lastMessage);
                     }
                 }
             } else if (account.homeState == HomeState.WAITING_FOR_BED_CLICK && now >= account.homeDeadline) {
@@ -960,8 +967,7 @@ public final class MultiAccountManager {
             account.homeContainerId = -1;
             account.homeStateId = 0;
             account.homeItemsSeen = false;
-            account.homeDeadline = System.currentTimeMillis()
-                    + AutoHomeConfig.waitMs() + AutoHomeConfig.retryMs();
+            account.homeDeadline = System.currentTimeMillis() + AutoHomeConfig.waitMs();
             account.homePressCount++;
             AutoHomeConfig.homePressCount++;
             AutoHomeConfig.save();

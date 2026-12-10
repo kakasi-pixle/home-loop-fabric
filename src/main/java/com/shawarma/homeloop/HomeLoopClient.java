@@ -420,7 +420,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         }
 
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
-            if (now - waitingStartedAt >= AutoHomeConfig.waitMs() + AutoHomeConfig.retryMs()) {
+            if (now - waitingStartedAt >= AutoHomeConfig.waitMs()) {
                 retryHome(client);
             }
             return;
@@ -434,7 +434,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (bedSlot == null) {
             if (bedMissingSince == 0L) {
                 bedMissingSince = now;
-            } else if (now - bedMissingSince >= AutoHomeConfig.retryMs()) {
+            } else if (now - bedMissingSince >= AutoHomeConfig.waitMs()) {
                 retryHome(client);
             }
             return;
