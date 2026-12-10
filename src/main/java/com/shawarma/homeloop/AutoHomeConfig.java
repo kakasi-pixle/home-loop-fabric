@@ -10,17 +10,17 @@ import java.util.Properties;
 public final class AutoHomeConfig {
     private static Path configFile;
 
-    public static double guiScale = 0.85;
-    public static boolean autoHomeEnabled = false;
-    public static boolean homeOnDeathEnabled = true;
+    public static volatile double guiScale = 0.85;
+    public static volatile boolean autoHomeEnabled = false;
+    public static volatile boolean homeOnDeathEnabled = true;
 
-    public static double cooldownSeconds = 1.1;
-    public static double bedClickSeconds = 1.1;
-    public static double waitSeconds = 1.1;
-    public static double retrySeconds = 3.0;
-    public static double closeSeconds = 1.1;
-    public static double deathDelaySeconds = 0.0;
-    public static long homePressCount = 0L;
+    public static volatile double cooldownSeconds = 1.1;
+    public static volatile double bedClickSeconds = 1.1;
+    public static volatile double waitSeconds = 1.1;
+    public static volatile double retrySeconds = 3.0;
+    public static volatile double closeSeconds = 1.1;
+    public static volatile double deathDelaySeconds = 0.0;
+    public static volatile long homePressCount = 0L;
 
     private AutoHomeConfig() {
     }

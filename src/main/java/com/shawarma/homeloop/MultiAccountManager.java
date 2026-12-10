@@ -684,7 +684,7 @@ public final class MultiAccountManager {
             account.deathObserved = false;
             return;
         }
-        if (!AutoHomeConfig.homeOnDeathEnabled || account.deathObserved
+        if (!AutoHomeConfig.homeOnDeathEnabled || account.deathObserved || account.deathHomePending
                 || account.connection == null || !account.loggedIn) return;
 
         account.deathObserved = true;
@@ -696,7 +696,8 @@ public final class MultiAccountManager {
         trace(account, account.lastMessage);
 
         scheduler.schedule(() -> {
-            if (closed || account.connection != expectedSession || !expectedSession.isConnected()
+            if (closed || !AutoHomeConfig.homeOnDeathEnabled
+                    || account.connection != expectedSession || !expectedSession.isConnected()
                     || !account.loggedIn || !account.deathHomePending) return;
             requestHome(account);
             notifyStatus(account.username + " مات؛ تم إرسال /home تلقائيًا.");
