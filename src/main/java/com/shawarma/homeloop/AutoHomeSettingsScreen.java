@@ -189,6 +189,10 @@ public final class AutoHomeSettingsScreen extends Screen {
         @Override
         protected void applyValue() {
             double current = minimum + value * (maximum - minimum);
+            double step = percent ? 0.01 : 0.1;
+            current = Math.round(current / step) * step;
+            current = Math.max(minimum, Math.min(maximum, current));
+            value = Math.max(0.0, Math.min(1.0, (current - minimum) / (maximum - minimum)));
             consumer.accept(current);
             AutoHomeConfig.save();
             updateMessage();
