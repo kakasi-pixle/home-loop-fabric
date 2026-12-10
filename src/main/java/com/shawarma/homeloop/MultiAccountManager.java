@@ -106,6 +106,7 @@ public final class MultiAccountManager {
     private enum HomeState {
         OFF,
         WAITING_FOR_MENU,
+        WAITING_FOR_BED_CLICK,
         CLOSING_MENU,
         WAITING_FOR_NEXT
     }
@@ -387,6 +388,11 @@ public final class MultiAccountManager {
     public boolean isHomeLoopEnabled(String username) {
         AccountSession account = accounts.get(username);
         return account != null && account.homeState != HomeState.OFF;
+    }
+
+    public long homePressCount(String username) {
+        AccountSession account = accounts.get(username);
+        return account == null ? 0L : account.homePressCount;
     }
 
     public int activeCount() {
@@ -724,7 +730,8 @@ public final class MultiAccountManager {
             return;
         }
 
-        if (account.homeState != HomeState.WAITING_FOR_MENU
+        if ((account.homeState != HomeState.WAITING_FOR_MENU
+                && account.homeState != HomeState.WAITING_FOR_BED_CLICK)
                 || packet.getContainerId() != account.homeContainerId) return;
 
         account.homeStateId = packet.getStateId();
@@ -735,7 +742,7 @@ public final class MultiAccountManager {
         for (int slot = 0; slot < items.length; slot++) {
             org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack item = items[slot];
             if (item != null && BED_ITEM_IDS.contains(item.getId())) {
-                clickHomeBed(account, slot);
+                scheduleHomeBedClick(account, slot);
                 return;
             }
         }
@@ -748,19 +755,35 @@ public final class MultiAccountManager {
             return;
         }
 
-        if (account.homeState != HomeState.WAITING_FOR_MENU
+        if ((account.homeState != HomeState.WAITING_FOR_MENU
+                && account.homeState != HomeState.WAITING_FOR_BED_CLICK)
                 || packet.getContainerId() != account.homeContainerId) return;
 
         account.homeStateId = packet.getStateId();
         org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack item = packet.getItem();
-        if (item != null && BED_ITEM_IDS.contains(item.getId())) {
-            clickHomeBed(account, packet.getSlot());
+        if (item != null && BED_ITEM_IDS.contains(item.getId())
+                && account.homeState == HomeState.WAITING_FOR_MENU) {
+            scheduleHomeBedClick(account, packet.getSlot());
+        }
+    }
+
+    private void scheduleHomeBedClick(AccountSession account, int slot) {
+        if (account.homeState != HomeState.WAITING_FOR_MENU) return;
+        account.homePendingBedSlot = slot;
+        account.homeState = HomeState.WAITING_FOR_BED_CLICK;
+        account.homeDeadline = System.currentTimeMillis() + AutoHomeConfig.bedClickMs();
+        account.lastMessage = "تم العثور على السرير. الضغط بعد "
+                + AutoHomeConfig.bedClickSeconds + " ثانية.";
+        trace(account, "HOME BED CLICK SCHEDULED: slot " + slot
+                + ", delayMs=" + AutoHomeConfig.bedClickMs());
+        if (AutoHomeConfig.bedClickMs() == 0L) {
+            clickHomeBed(account, slot);
         }
     }
 
     private void clickHomeBed(AccountSession account, int slot) {
-        if (account.homeState != HomeState.WAITING_FOR_MENU || account.connection == null
-                || account.homeContainerId < 0) return;
+        if (account.homeState != HomeState.WAITING_FOR_BED_CLICK || account.connection == null
+                || account.homeContainerId < 0 || !account.loggedIn) return;
 
         try {
             account.connection.send(new ServerboundContainerClickPacket(
@@ -773,8 +796,9 @@ public final class MultiAccountManager {
                     Map.of()
             ));
             account.homeState = HomeState.CLOSING_MENU;
-            account.homeDeadline = System.currentTimeMillis() + MENU_CLOSE_DELAY_MS;
+            account.homeDeadline = System.currentTimeMillis() + AutoHomeConfig.closeMs();
             account.homeRetries = 0;
+            account.homePendingBedSlot = -1;
             account.lastMessage = "تم الضغط على السرير في القائمة.";
             trace(account, "HOME BED CLICKED: slot " + slot);
         } catch (RuntimeException exception) {
@@ -808,11 +832,14 @@ public final class MultiAccountManager {
                     account.lastMessage = "لم يظهر السرير. إعادة المحاولة " + account.homeRetries + "/" + MAX_HOME_RETRIES;
                     requestHome(account);
                 }
+            } else if (account.homeState == HomeState.WAITING_FOR_BED_CLICK && now >= account.homeDeadline) {
+                clickHomeBed(account, account.homePendingBedSlot);
             } else if (account.homeState == HomeState.CLOSING_MENU && now >= account.homeDeadline) {
                 closeContainer(account);
                 account.homeState = HomeState.WAITING_FOR_NEXT;
-                account.homeDeadline = now + HOME_REPEAT_MS;
-                account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد 8 ثوانٍ.";
+                account.homeDeadline = now + AutoHomeConfig.cooldownMs();
+                account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد "
+                        + AutoHomeConfig.cooldownSeconds + " ثانية.";
             } else if (account.homeState == HomeState.WAITING_FOR_NEXT && now >= account.homeDeadline) {
                 requestHome(account);
             }
@@ -875,10 +902,16 @@ public final class MultiAccountManager {
             account.homeContainerId = -1;
             account.homeStateId = 0;
             account.homeItemsSeen = false;
-            account.homeDeadline = System.currentTimeMillis() + HOME_RETRY_MS;
-            account.lastMessage = "تم إرسال /home. في انتظار قائمة السرير...";
+            account.homeDeadline = System.currentTimeMillis()
+                    + AutoHomeConfig.waitMs() + AutoHomeConfig.retryMs();
+            account.homePressCount++;
+            account.lastMessage = "تم إرسال /home رقم " + account.homePressCount
+                    + ". انتظار القائمة ثم إعادة المحاولة بعد "
+                    + AutoHomeConfig.retrySeconds + " ثانية عند الفشل.";
             account.updatedAt = System.currentTimeMillis();
-            trace(account, "HOME LOOP: sent /home");
+            trace(account, "HOME LOOP: sent /home, count=" + account.homePressCount
+                    + ", waitMs=" + AutoHomeConfig.waitMs()
+                    + ", retryMs=" + AutoHomeConfig.retryMs());
         } catch (RuntimeException exception) {
             stopHomeLoop(account, "فشل إرسال /home: " + safeMessage(exception));
         }
@@ -1127,6 +1160,8 @@ public final class MultiAccountManager {
         private volatile long homeMenuOpenedAt;
         private volatile boolean homeItemsSeen;
         private volatile long updatedAt;
+        private volatile long homePressCount;
+        private volatile int homePendingBedSlot = -1;
         private volatile long nextConnectAttemptAt;
         private volatile long nextConnectAllowedAt;
 
