@@ -36,7 +36,7 @@ public final class AccountManagerScreen extends Screen {
     @Override
     protected void init() {
         panelWidth = Math.min(700, this.width - 24);
-        panelHeight = 342;
+        panelHeight = 372;
         panelX = (this.width - panelWidth) / 2;
         panelY = Math.max(8, (this.height - panelHeight) / 2);
 
@@ -123,6 +123,10 @@ public final class AccountManagerScreen extends Screen {
             manager.stopAll();
         }).dimensions(panelX + 148, panelY + 283, 110, 20).build());
 
+        addDrawableChild(ButtonWidget.builder(Text.literal("AUTO HOME SETTINGS"), b -> {
+            this.client.setScreen(new AutoHomeSettingsScreen(this));
+        }).dimensions(panelX + 12, panelY + 311, panelWidth - 24, 22).build());
+
         addDrawableChild(ButtonWidget.builder(Text.literal("إغلاق"), b -> close())
                 .dimensions(panelX + panelWidth - 106, panelY + 283, 94, 20).build());
 
@@ -193,10 +197,10 @@ public final class AccountManagerScreen extends Screen {
         }
         context.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal(focusedAccount + " · " + manager.status(focusedAccount)),
-                this.width / 2, panelY + 311, 0xFFE5E7EB);
+                this.width / 2, panelY + 342, 0xFFE5E7EB);
         context.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal(lastMessage),
-                this.width / 2, panelY + 325, 0xFF9CA3AF);
+                this.width / 2, panelY + 356, 0xFF9CA3AF);
     }
 
     @Override

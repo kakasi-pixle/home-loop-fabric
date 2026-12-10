@@ -2,5 +2,6 @@
   "key.homeloop.toggle": "Toggle Home Loop",
   "key.homeloop.account_manager": "Open Account Center",
   "key.homeloop.return_main": "Return to main account",
+  "key.homeloop.settings": "Open Auto Home Settings",
   "key.categories.homeloop.general": "Home Loop"
 }
