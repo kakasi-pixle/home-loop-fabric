@@ -801,12 +801,16 @@ public final class MultiAccountManager {
         if (account.homeState != HomeState.WAITING_FOR_MENU) return;
         account.homePendingBedSlot = slot;
         account.homeState = HomeState.WAITING_FOR_BED_CLICK;
-        account.homeDeadline = System.currentTimeMillis() + AutoHomeConfig.bedClickMs();
+        long now = System.currentTimeMillis();
+        long menuReadyAt = account.homeMenuOpenedAt + AutoHomeConfig.waitMs();
+        long remainingWait = Math.max(0L, menuReadyAt - now);
+        account.homeDeadline = now + remainingWait + AutoHomeConfig.bedClickMs();
         account.lastMessage = "تم العثور على السرير. الضغط بعد "
                 + AutoHomeConfig.bedClickSeconds + " ثانية.";
+        long scheduledDelay = remainingWait + AutoHomeConfig.bedClickMs();
         trace(account, "HOME BED CLICK SCHEDULED: slot " + slot
-                + ", delayMs=" + AutoHomeConfig.bedClickMs());
-        if (AutoHomeConfig.bedClickMs() == 0L) {
+                + ", delayMs=" + scheduledDelay);
+        if (scheduledDelay == 0L) {
             clickHomeBed(account, slot);
         }
     }

@@ -379,7 +379,7 @@ public final class HomeLoopClient implements ClientModInitializer {
             state = CycleState.IDLE;
             return;
         }
-        if (client.interactionManager == null) {
+        if (client.interactionManager == null && state == CycleState.WAITING_FOR_BED_CLICK) {
             return;
         }
 
@@ -453,6 +453,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static void clickPendingBed(MinecraftClient client, long now) {
         if (now < stateDeadline) return;
+        if (client.interactionManager == null) return;
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
             retryHome(client);
             return;
