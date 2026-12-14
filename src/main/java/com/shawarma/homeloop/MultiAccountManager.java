@@ -46,8 +46,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -67,23 +67,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public final class MultiAccountManager {
-    public static final List<String> ACCOUNTS = List.of(
-            "itz_yhya",
-            "itz_yhya1",
-            "itz_yhya2",
-            "itz_yhya3",
-            "itz_yhya4",
-            "itz_yhya5",
-            "itz_yhya6",
-            "itz_yhya7",
-            "itz_yhya8",
-            "mr_nelo",
-            "mr_nelo1",
-            "mr_nelo2",
-            "mr_nelo3",
-            "mr_nelo4",
-            "mr_nelo5"
-    );
+    private static final int ACCOUNT_POOL_SIZE = 15;
+    public static final List<String> ACCOUNTS = generateRandomAccounts();
 
     private static final int HARD_MAX_CONNECTIONS = 15;
     private static final long START_SPACING_MS = 5_000L;
@@ -132,7 +117,6 @@ public final class MultiAccountManager {
 
     private final Map<String, AccountSession> accounts = new ConcurrentHashMap<>();
     private final Consumer<String> statusConsumer;
-    private final Path debugFile;
     private volatile int maxConnections = HARD_MAX_CONNECTIONS;
     private volatile String primarySessionUsername = "";
     private long nextStartSlotAt;
@@ -141,7 +125,6 @@ public final class MultiAccountManager {
 
     public MultiAccountManager(Path configDirectory, Consumer<String> statusConsumer) {
         this.statusConsumer = statusConsumer;
-        this.debugFile = configDirectory.resolve("homeloop-multi-accounts.log");
         for (String username : ACCOUNTS) {
             accounts.put(username, new AccountSession(username));
         }
@@ -1207,13 +1190,8 @@ public final class MultiAccountManager {
     }
 
     private void trace(AccountSession account, String message) {
-        String line = "[" + account.username + "] " + message;
-        try {
-            Files.createDirectories(debugFile.getParent());
-            Files.writeString(debugFile, line + System.lineSeparator(), StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (IOException ignored) {
-        }
+        // Keep activity logs in memory only; generated usernames are not persisted locally.
+        HomeLoopClient.addLog("[Account] " + account.username + " · " + message);
     }
 
     private void notifyStatus(String message) {
@@ -1254,6 +1232,20 @@ public final class MultiAccountManager {
             return null;
         }
         return value;
+    }
+
+    private static List<String> generateRandomAccounts() {
+        SecureRandom random = new SecureRandom();
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        Set<String> generated = new LinkedHashSet<>();
+        while (generated.size() < ACCOUNT_POOL_SIZE) {
+            StringBuilder username = new StringBuilder("Homes");
+            for (int i = 0; i < 9; i++) {
+                username.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            }
+            generated.add(username.toString());
+        }
+        return List.copyOf(generated);
     }
 
     private static Set<Integer> createBedItemIds() {
