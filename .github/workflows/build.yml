@@ -25,6 +25,6 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: homes-client-1.21.11-1.12.0
-          path: build/libs/*-1.12.0.jar
+          name: homes-client-1.21.11-1.14.0
+          path: build/libs/*-1.14.0.jar
           if-no-files-found: error
