@@ -54,6 +54,8 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static int pendingBedSlot = -1;
     private static int commandIndex;
+    private static int nextCommandIndex;
+    private static boolean advanceCommandOnRetryTimeout;
     private static List<String> activeCommands = List.of();
 
     @Override
@@ -212,6 +214,8 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         activeCommands = List.copyOf(commands);
         commandIndex = 0;
+        nextCommandIndex = 0;
+        advanceCommandOnRetryTimeout = false;
         sequenceFromDeath = fromDeath;
         retryNoticeShown = false;
         bedMissingSince = 0L;
@@ -249,6 +253,26 @@ public final class HomeLoopClient implements ClientModInitializer {
         }
     }
 
+    private static void advanceAfterNoMenuOrRetry(MinecraftClient client, long now) {
+        if (activeCommands.size() > 1) {
+            nextCommandIndex = (commandIndex + 1) % activeCommands.size();
+            advanceCommandOnRetryTimeout = true;
+            state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
+            stateDeadline = now + AutoHomeConfig.retryMs();
+
+            if (!retryNoticeShown) {
+                retryNoticeShown = true;
+                addLog("[Retry] No selector from /" + activeCommands.get(commandIndex)
+                        + "; trying /" + activeCommands.get(nextCommandIndex) + " in "
+                        + String.format(java.util.Locale.US, "%.1f", AutoHomeConfig.retrySeconds) + "s.");
+                message(client, "No menu. Trying the other home command in "
+                        + AutoHomeConfig.retrySeconds + "s.");
+            }
+        } else {
+            scheduleRetry(client, "The selector menu did not open.");
+        }
+    }
+
     private static void scheduleRetry(MinecraftClient client, String reason) {
         if (client != null && client.currentScreen instanceof HandledScreen<?>
                 && client.player != null) {
@@ -280,7 +304,19 @@ public final class HomeLoopClient implements ClientModInitializer {
                 if (now >= stateDeadline) sendCurrentCommand(client, false);
             }
             case WAITING_BEFORE_NEXT_COMMAND -> {
-                if (now >= stateDeadline) sendCurrentCommand(client, false);
+                if (advanceCommandOnRetryTimeout && client.currentScreen instanceof HandledScreen<?>) {
+                    // The previous command's menu arrived late; process it before switching commands.
+                    advanceCommandOnRetryTimeout = false;
+                    state = CycleState.WAITING_FOR_MENU;
+                    waitingStartedAt = now - AutoHomeConfig.waitMs();
+                    waitForMenuAndClickBed(client, now);
+                } else if (now >= stateDeadline) {
+                    if (advanceCommandOnRetryTimeout) {
+                        commandIndex = nextCommandIndex;
+                        advanceCommandOnRetryTimeout = false;
+                    }
+                    sendCurrentCommand(client, false);
+                }
             }
             case IDLE -> { }
         }
@@ -290,7 +326,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (now - waitingStartedAt < AutoHomeConfig.waitMs()) return;
 
         if (!(client.currentScreen instanceof HandledScreen<?>)) {
-            scheduleRetry(client, "The selector menu did not open.");
+            advanceAfterNoMenuOrRetry(client, now);
             return;
         }
 
@@ -347,6 +383,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         if (commandIndex + 1 < activeCommands.size()) {
             commandIndex++;
+            advanceCommandOnRetryTimeout = false;
             state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
             stateDeadline = now + NEXT_COMMAND_DELAY_MS;
             addLog("[Info] First command completed; moving to /" + activeCommands.get(commandIndex) + ".");
@@ -361,6 +398,8 @@ public final class HomeLoopClient implements ClientModInitializer {
         state = CycleState.IDLE;
         activeCommands = List.of();
         commandIndex = 0;
+        nextCommandIndex = 0;
+        advanceCommandOnRetryTimeout = false;
         pendingBedSlot = -1;
         bedMissingSince = 0L;
         sequenceFromDeath = false;
@@ -383,6 +422,8 @@ public final class HomeLoopClient implements ClientModInitializer {
         state = CycleState.IDLE;
         activeCommands = List.of();
         commandIndex = 0;
+        nextCommandIndex = 0;
+        advanceCommandOnRetryTimeout = false;
         pendingBedSlot = -1;
         bedMissingSince = 0L;
         sequenceFromDeath = false;
