@@ -38,3 +38,12 @@ When the selector or a bed is not found, the current command is retried after 1 
 
 ## Build
 Java 21, Gradle 9.2, Minecraft 1.21.11, Fabric Loader, and Fabric API. GitHub Actions builds on pushes to `main`.
+
+## Multi-account center
+- Press `F8` while connected to a server to open the account center in the same Minecraft window.
+- Select all accounts, a random half, or a random subset; the launch order is shuffled automatically.
+- Start schedules one account every 5 seconds, then pauses 10 seconds after each group of 6 accounts.
+- Each background account sends `/reg kilo kilo` once after login, selects hotbar slot 1, opens the server selector, clicks menu slot 39, then sends `/tpa el_eswad`.
+- After sending the TPA, the account stays online for 20 seconds and disconnects. There is no automatic reconnect loop.
+- Click one account to focus it, send a custom command to it, toggle its Home Loop, or stop only the selected accounts.
+- Account names are the configured list in `MultiAccountManager.java`; the current pool contains the existing 15 usernames.
