@@ -1,4 +1,4 @@
-# el_eswad client — Fabric 1.21.11
+# Homes Client — Fabric 1.21.11
 
 Client-side home automation with simple GitHub text-file activation.
 
