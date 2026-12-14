@@ -51,7 +51,7 @@ public final class ActivationScreen extends Screen {
     private void activate() {
         if (busy || keyField == null || client == null) return;
         busy = true;
-        message = "Checking access key with GitHub...";
+        message = "Checking access key...";
         LicenseManager.activate(keyField.getText(), client, error -> {
             busy = false;
             if (error == null) {
@@ -87,7 +87,7 @@ public final class ActivationScreen extends Screen {
         int color = busy ? 0xFFFFD27A
                 : (LicenseManager.isAuthenticated() ? 0xFF75D8B8 : 0xFFB9C7D3);
         context.drawCenteredTextWithShadow(textRenderer,
-                Text.literal(busy ? "CONTACTING GITHUB..." : message),
+                Text.literal(busy ? "CHECKING KEY..." : message),
                 width / 2, panelY + 151, color);
         super.render(context, mouseX, mouseY, delta);
     }

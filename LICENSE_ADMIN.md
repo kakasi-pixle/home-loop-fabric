@@ -1,35 +1,21 @@
-# License administration
+# Simple access-key administration
 
-The active list is `licenses/active.json`. Do not edit it manually; use the signed management script.
+The only file you need to edit is `keys.txt` in the repository root.
 
-## Keep the private key safe
-`license-private.pem` is the owner signing key. It is not stored in this repository and must never be committed, put inside the JAR, or shared with users. Keep a secure backup. The mod contains only its matching public key.
-
-## Requirements
-Python 3.10+ and OpenSSL 3.x.
+## Important
+This repository is public, so do not put real access codes in `keys.txt`. The file stores SHA-256 hashes instead. The mod hashes the code entered by a user and compares it with the lines in that file.
 
 ## Add a key
-Unzip the separate admin bundle into your Codespace root (or copy its `license-private.pem` file there). The repository also contains `tools/manage_licenses.py`. From the repository root, run:
+Generate a new code privately, then calculate its hash:
 
 ```bash
-python tools/manage_licenses.py add --private-key license-private.pem --days 0
+python tools/key_hash.py "YOUR-NEW-ACCESS-CODE"
 ```
 
-Use `--days 30` for a 30-day key or `--count 5` to create five keys. The generated access key is printed once; save it and share it privately.
+Copy the printed 64-character hash into a new line in `keys.txt`, then commit and push.
 
-## List and revoke
+## Revoke a key
+Delete its matching hash line from `keys.txt`, then commit and push. The user will be logged out when the mod next checks the list (within 6 hours).
 
-```bash
-python tools/manage_licenses.py list
-python tools/manage_licenses.py remove --private-key license-private.pem --id LICENSE-ID
-```
-
-After add/remove, publish the signed list:
-
-```bash
-git add licenses/active.json
-git commit -m "Update el_eswad access keys"
-git push
-```
-
-The client checks every 30 seconds. Once GitHub serves the updated list, removed keys are locked out. CDN/network delays mean revocation is not an instantaneous push notification.
+## Delete all access
+Delete `keys.txt` or leave it empty, then push. New activations will fail, and active users will be logged out when the next check gets the missing/empty list.

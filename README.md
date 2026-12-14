@@ -1,17 +1,25 @@
 # el_eswad client — Fabric 1.21.11
 
-Client-side home automation with GitHub-backed access-key activation.
+Client-side home automation with simple GitHub text-file activation.
 
-## Activation
-- First launch opens the activation screen.
-- Keys are checked against the signed allow-list at `licenses/active.json`.
-- The public repository stores salted PBKDF2 hashes, never the original keys.
-- The client rechecks active licenses every 30 seconds. Once GitHub serves a changed list, a removed key is revoked and its session is locked.
-- If GitHub cannot be reached for 2 minutes, the session is locked until it can be verified again.
-- Access keys are held in memory only and are not written to the Minecraft config.
+## Activation keys
+- The active list is the root file `keys.txt`.
+- It contains SHA-256 hashes, not the real access codes, because this repository is public.
+- Give users one of the three access codes shared privately by the owner.
+- Remove a hash line from `keys.txt` to revoke that code.
+- The mod checks the key file at activation and every 6 hours while running.
+- A deleted or empty key file disables activation; a removed key logs out at the next check.
+- A temporary GitHub/network error is retried after 5 minutes without immediately logging out an active user.
+- Keys are held in memory only. Users enter the code again after restarting Minecraft.
 
-## Owner license management
-See [LICENSE_ADMIN.md](LICENSE_ADMIN.md). Keep the private Ed25519 signing key secret; never commit it or place it in the JAR.
+## Create a hash for a new key
+Run:
+
+```bash
+python tools/key_hash.py "YOUR-NEW-ACCESS-CODE"
+```
+
+Copy the printed SHA-256 line into `keys.txt`. To revoke a key, delete its hash line and push the update.
 
 ## Controls
 - `=` toggles automation.
