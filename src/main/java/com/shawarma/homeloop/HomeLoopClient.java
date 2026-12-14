@@ -41,6 +41,8 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static boolean enabled;
     private static boolean wasDead;
+    private static boolean deathTriggeredThisLife;
+    private static long deathNextAttemptAt;
     private static boolean sequenceFromDeath;
     private static boolean retryNoticeShown;
 
@@ -78,13 +80,22 @@ public final class HomeLoopClient implements ClientModInitializer {
 
             if (dead && !wasDead) {
                 wasDead = true;
-                if (enabled && !AutoHomeConfig.intervalModeEnabled) {
-                    state = CycleState.IDLE;
-                    startSequence(client, true, true);
-                }
+                deathTriggeredThisLife = false;
+                deathNextAttemptAt = now + AutoHomeConfig.deathDelayMs();
+                addLog("[Info] Death detected; trigger delay "
+                        + AutoHomeConfig.deathDelaySeconds + "s.");
             } else if (!dead && wasDead) {
                 wasDead = false;
+                deathTriggeredThisLife = false;
+                deathNextAttemptAt = 0L;
                 addLog("[Info] Player respawned.");
+            }
+
+            if (enabled && !AutoHomeConfig.intervalModeEnabled && wasDead
+                    && !deathTriggeredThisLife && state == CycleState.IDLE
+                    && now >= deathNextAttemptAt) {
+                deathTriggeredThisLife = true;
+                startSequence(client, true, true);
             }
 
             if (enabled && AutoHomeConfig.intervalModeEnabled && state == CycleState.IDLE
@@ -125,6 +136,7 @@ public final class HomeLoopClient implements ClientModInitializer {
             if (client != null && client.player != null
                     && (client.player.isDead() || client.player.getHealth() <= 0.0F)) {
                 wasDead = false;
+                deathTriggeredThisLife = false;
             }
         }
     }
