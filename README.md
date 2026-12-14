@@ -40,10 +40,10 @@ When the selector or a bed is not found, the current command is retried after 1 
 Java 21, Gradle 9.2, Minecraft 1.21.11, Fabric Loader, and Fabric API. GitHub Actions builds on pushes to `main`.
 
 ## Multi-account center
-- Press `F8` while connected to a server to open the account center in the same Minecraft window.
-- Select all accounts, a random half, or a random subset; the launch order is shuffled automatically.
-- Start schedules one account every 5 seconds, then pauses 10 seconds after each group of 6 accounts.
-- Each background account sends `/reg kilo kilo` once after login, selects hotbar slot 1, opens the server selector, clicks menu slot 39, then sends `/tpa el_eswad`.
-- After sending the TPA, the account stays online for 20 seconds and disconnects. There is no automatic reconnect loop.
-- Click one account to focus it, send a custom command to it, toggle its Home Loop, or stop only the selected accounts.
-- Account names are the configured list in `MultiAccountManager.java`; the current pool contains the existing 15 usernames.
+- Press `F8` while connected to the server to open the account center.
+- The manager shows 6 live account slots and allows commands or Home Loop control for the focused account.
+- **تشغيل تدوير 6 حسابات** starts the sequence: one random name connects, sends the server registration command, then the next account starts while the previous account continues through hotbar slot 1 and menu slot 39.
+- The bot accepts and downloads server resource packs only. Downloads must use HTTP/HTTPS, stay under 128 MiB, and match the provided SHA-1 when supplied. No external executable or installer is launched.
+- After `/tpa` is sent, the account stays connected for 15 seconds, disconnects, and is replaced after a 2-second cooldown.
+- Names are generated randomly in batches of 15. Once a batch is consumed, a new random batch is generated. Old local session entries are removed as their slots rotate.
+- **فصل الكل** stops the rotation and disconnects the current sessions.
