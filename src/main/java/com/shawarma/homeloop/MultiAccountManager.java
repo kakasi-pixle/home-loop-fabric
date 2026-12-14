@@ -939,7 +939,7 @@ public final class MultiAccountManager {
         account.updatedAt = System.currentTimeMillis();
         try {
             expectedSession.send(new ServerboundChatCommandPacket("reg kilo kilo"));
-            trace(account, "REGISTRATION: sent /reg kilo kilo");
+            trace(account, "REGISTRATION COMMAND SENT");
             scheduler.schedule(() -> useFirstHotbarSlot(account, expectedSession), 1_500L, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
             stopJoinFlow(account, "فشل إرسال أمر التسجيل: " + safeMessage(exception));
