@@ -1,31 +1,31 @@
 # El Eswad Performance — Fabric 1.21.11
 
-A separate, activation-free client mod for very low-end PCs.
+A permanent idle profile for keeping Minecraft open with very low local rendering load.
 
-## Toggle
+## Behavior
 
-Press **F6** to enable or disable the performance profile.
+- Starts automatically; no activation, hotkey, or toggle.
+- Cancels in-world rendering (terrain, sky, fluids, entities, and block entities).
+- Hides the in-game HUD while leaving Minecraft menus available, including Esc.
+- Render Distance: 1
+- Simulation Distance option: 1
+- Frame-rate cap: 10 FPS
+- Inactivity limit: AFK
+- VSync: off
+- Master volume: 0
+- Chat visibility: hidden
+- Entity distance scale: minimum intended value
+- Clouds and weather radius: 0
+- Particles: Minimal
+- Biome blend, chunk fade, mipmaps, anisotropic filtering: minimum
+- Entity shadows, ambient occlusion, vignette: off
+- Lightning flashes and screen effects: reduced/disabled
 
-## What the profile changes
+## Limits
 
-- Render Distance: **1**
-- Simulation Distance option: **1**
-- Master audio volume: **0**
-- Chat visibility: **Hidden**
-- Other players' player-render features (including armor layers): not rendered.
-- In **singleplayer only**, block and fluid rendering is suppressed except for the block directly below the local player.
+This is a local display and client-settings profile. It does not stop Minecraft networking or server-side simulation, and it cannot force a multiplayer server to use simulation distance 1. Hiding chat locally does not stop chat packets from arriving. Muting audio does not necessarily prevent every sound asset from being loaded.
 
-## Multiplayer behavior
-
-To avoid turning the visual change into a see-through-world advantage, block hiding is disabled on multiplayer servers. The normal world remains visible there, while the low distance, muted audio, hidden chat, and player equipment rendering settings still apply.
-
-## Important client-side limits
-
-This changes local rendering and display settings. It does not stop the server from sending chunk, chat, or player-equipment data, and the server controls its own simulation distance. Sounds are muted locally; sound resources may still be loaded by Minecraft. The mod never changes blocks in the actual world.
-
-## Restoring settings
-
-F6 turns the profile off and restores the previous render distance, simulation distance, master volume, and chat visibility. If Minecraft closes unexpectedly while the profile is active, the mod restores the saved settings on the next launch.
+The window and game process remain open. Use Esc to reach the game menu and exit. The world is intentionally not visible while connected to a world.
 
 ## Build
 

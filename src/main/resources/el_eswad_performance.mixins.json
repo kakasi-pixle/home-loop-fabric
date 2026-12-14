@@ -3,8 +3,8 @@
   "package": "com.shawarma.performance.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "BlockRenderManagerMixin",
-    "PlayerEntityRendererMixin"
+    "WorldRendererMixin",
+    "InGameHudMixin"
   ],
   "injectors": {
     "defaultRequire": 1

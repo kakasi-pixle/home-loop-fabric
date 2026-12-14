@@ -3,7 +3,7 @@
   "id": "el_eswad_performance",
   "version": "${version}",
   "name": "El Eswad Performance",
-  "description": "A minimal client-side performance mode for Minecraft 1.21.11.",
+  "description": "Always-on ultra-low-load idle mode for Minecraft 1.21.11.",
   "authors": ["El Eswad"],
   "environment": "client",
   "entrypoints": {
