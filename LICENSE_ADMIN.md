@@ -1,4 +1,4 @@
-# Simple access-key administration
+# Homes Client access-key administration
 
 The only file you need to edit is `keys.txt` in the repository root.
 
