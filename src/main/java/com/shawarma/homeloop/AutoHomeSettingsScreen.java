@@ -86,16 +86,20 @@ public final class AutoHomeSettingsScreen extends Screen {
                 value -> AutoHomeConfig.guiScale = value, true
         ));
 
+        addDrawableChild(ButtonWidget.builder(Text.literal("LOG OUT"), button -> {
+            HomeLoopClient.logout(client);
+        }).dimensions(px(310), py(319), pw(82), ph(25)).build());
+
         addDrawableChild(ButtonWidget.builder(Text.literal("APPLY"), button -> {
             AutoHomeConfig.save();
             HomeLoopClient.addLog("[Info] Settings saved.");
             client.setScreen(new AutoHomeSettingsScreen(parent));
-        }).dimensions(px(310), py(319), pw(125), ph(25)).build());
+        }).dimensions(px(400), py(319), pw(82), ph(25)).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("CLOSE"), button -> {
             AutoHomeConfig.save();
             client.setScreen(parent);
-        }).dimensions(px(445), py(319), pw(135), ph(25)).build());
+        }).dimensions(px(490), py(319), pw(90), ph(25)).build());
     }
 
     private void addSecondsSlider(
@@ -166,7 +170,7 @@ public final class AutoHomeSettingsScreen extends Screen {
         int statusX = px(310);
         int statusY = py(260);
         int statusW = pw(270);
-        int statusH = ph(44);
+        int statusH = ph(52);
         context.fill(statusX, statusY, statusX + statusW, statusY + statusH, 0xFF101720);
         context.fill(statusX, statusY, statusX + statusW, statusY + scaled(2), 0xFF45C6B0);
         context.drawTextWithShadow(textRenderer,
@@ -177,6 +181,8 @@ public final class AutoHomeSettingsScreen extends Screen {
         if (selected.isBlank()) selected = "No command selected";
         context.drawTextWithShadow(textRenderer, Text.literal("ACTIVE  " + selected),
                 statusX + scaled(10), statusY + scaled(24), 0xFF9BAFBE);
+        context.drawTextWithShadow(textRenderer, Text.literal("LICENSE  ACTIVE"),
+                statusX + scaled(10), statusY + scaled(37), 0xFF75D8B8);
 
         super.render(context, mouseX, mouseY, delta);
     }

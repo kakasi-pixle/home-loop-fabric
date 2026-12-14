@@ -1,0 +1,4 @@
+# Private license signing material - NEVER COMMIT
+*.pem
+license-private*
+private-key*

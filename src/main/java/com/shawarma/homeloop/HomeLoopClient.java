@@ -45,6 +45,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     private static long deathNextAttemptAt;
     private static boolean sequenceFromDeath;
     private static boolean retryNoticeShown;
+    private static boolean activationPromptShown;
 
     private static CycleState state = CycleState.IDLE;
     private static long stateDeadline;
@@ -61,7 +62,9 @@ public final class HomeLoopClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         AutoHomeConfig.load(FabricLoader.getInstance().getConfigDir());
-        enabled = AutoHomeConfig.autoHomeEnabled;
+        enabled = false;
+        AutoHomeConfig.autoHomeEnabled = false;
+        AutoHomeConfig.save();
         nextCycleAt = 0L;
         addLog("[Info] el_eswad client loaded.");
 
@@ -72,8 +75,23 @@ public final class HomeLoopClient implements ClientModInitializer {
                 "key.el_eswad_client.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, category));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            LicenseManager.tick(client);
             while (toggleKey.wasPressed()) toggleAutomation(client);
             while (settingsKey.wasPressed()) openSettings(client);
+
+            if (!LicenseManager.isAuthenticated()) {
+                if (enabled) {
+                    enabled = false;
+                    AutoHomeConfig.autoHomeEnabled = false;
+                    AutoHomeConfig.save();
+                    clearSequence();
+                }
+                if (!activationPromptShown && client.currentScreen != null && client.world == null) {
+                    activationPromptShown = true;
+                    client.setScreen(new ActivationScreen(client.currentScreen));
+                }
+                return;
+            }
 
             if (client.player == null || client.world == null) return;
 
@@ -112,10 +130,42 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static void openSettings(MinecraftClient client) {
+        if (!LicenseManager.isAuthenticated()) {
+            client.setScreen(new ActivationScreen(client.currentScreen));
+            return;
+        }
         client.setScreen(new AutoHomeSettingsScreen(client.currentScreen));
     }
 
+    static void onLicenseRevoked(MinecraftClient client, String reason) {
+        enabled = false;
+        AutoHomeConfig.autoHomeEnabled = false;
+        AutoHomeConfig.save();
+        clearSequence();
+        addLog("[License] Access revoked: " + reason);
+        if (client != null) {
+            activationPromptShown = true;
+            client.setScreen(new ActivationScreen(client.currentScreen, reason));
+        }
+    }
+
+    static void logout(MinecraftClient client) {
+        LicenseManager.logout();
+        enabled = false;
+        AutoHomeConfig.autoHomeEnabled = false;
+        AutoHomeConfig.save();
+        clearSequence();
+        activationPromptShown = true;
+        addLog("[License] User logged out.");
+        if (client != null) client.setScreen(new ActivationScreen(null, "You have been logged out."));
+    }
+
     static void setAutoHomeEnabled(MinecraftClient client, boolean value) {
+        if (value && !LicenseManager.isAuthenticated()) {
+            message(client, "Enter a valid access key to use el_eswad client.");
+            client.setScreen(new ActivationScreen(client.currentScreen));
+            return;
+        }
         enabled = value;
         AutoHomeConfig.autoHomeEnabled = value;
         AutoHomeConfig.save();
@@ -188,6 +238,10 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static void toggleAutomation(MinecraftClient client) {
+        if (!LicenseManager.isAuthenticated()) {
+            client.setScreen(new ActivationScreen(client.currentScreen));
+            return;
+        }
         if (client.player == null || client.world == null) {
             message(client, "Join a server first.");
             return;
