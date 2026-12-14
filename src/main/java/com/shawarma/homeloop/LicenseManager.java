@@ -29,7 +29,7 @@ public final class LicenseManager {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "el-eswad-key-check");
+        Thread thread = new Thread(task, "homes-client-key-check");
         thread.setDaemon(true);
         return thread;
     });
@@ -158,7 +158,7 @@ public final class LicenseManager {
         String url = KEYS_URL + "?v=" + System.currentTimeMillis();
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(8))
-                .header("User-Agent", "el_eswad-client/1.10.0")
+                .header("User-Agent", "homes-client/1.11.0")
                 .header("Cache-Control", "no-cache")
                 .header("Pragma", "no-cache")
                 .GET()
