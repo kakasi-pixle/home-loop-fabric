@@ -28,11 +28,13 @@ public final class AutoHomeConfig {
     }
 
     public static synchronized void load(Path directory) {
-        Path currentFile = directory.resolve("el-eswad-client.properties");
+        Path currentFile = directory.resolve("homes-client.properties");
+        Path previousFile = directory.resolve("el-eswad-client.properties");
         Path legacyFile = directory.resolve("homeloop-auto-home.properties");
         configFile = currentFile;
 
-        Path source = Files.exists(currentFile) ? currentFile : legacyFile;
+        Path source = Files.exists(currentFile) ? currentFile
+                : (Files.exists(previousFile) ? previousFile : legacyFile);
         if (!Files.exists(source)) {
             save();
             return;
@@ -56,14 +58,14 @@ public final class AutoHomeConfig {
             deathDelaySeconds = clamp(readDouble(properties, "deathDelaySeconds", 0.0), 0.0, 10.0);
             homePressCount = Math.max(0L, readLong(properties, "homePressCount", 0L));
 
-            // Migrate old settings without carrying forward the old 3-second retry.
-            if (!Files.exists(currentFile)) {
+            // Preserve current settings while migrating from the previous filename.
+            if (source.equals(legacyFile)) {
                 retrySeconds = 1.0;
                 repeatIntervalSeconds = 8.0;
-                save();
             }
+            if (!source.equals(currentFile)) save();
         } catch (IOException exception) {
-            System.err.println("[el_eswad client] Could not load settings: " + exception.getMessage());
+            System.err.println("[Homes Client] Could not load settings: " + exception.getMessage());
         }
     }
 
@@ -87,10 +89,10 @@ public final class AutoHomeConfig {
         try {
             Files.createDirectories(configFile.getParent());
             try (OutputStream output = Files.newOutputStream(configFile)) {
-                properties.store(output, "el_eswad client settings");
+                properties.store(output, "Homes Client settings");
             }
         } catch (IOException exception) {
-            System.err.println("[el_eswad client] Could not save settings: " + exception.getMessage());
+            System.err.println("[Homes Client] Could not save settings: " + exception.getMessage());
         }
     }
 
