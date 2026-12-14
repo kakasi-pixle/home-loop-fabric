@@ -18,6 +18,7 @@ public final class AccountManagerScreen extends Screen {
     private final String serverAddress;
     private final Set<String> selected = new LinkedHashSet<>();
     private final Map<String, ButtonWidget> accountButtons = new HashMap<>();
+    private List<String> renderedAccounts = List.of();
 
     private String focusedAccount = MultiAccountManager.ACCOUNTS.getFirst();
     private int panelX;
@@ -36,6 +37,7 @@ public final class AccountManagerScreen extends Screen {
 
     @Override
     protected void init() {
+        renderedAccounts = List.copyOf(MultiAccountManager.ACCOUNTS);
         scale = Math.min(1.0, Math.min((width - 16.0) / 740.0, (height - 16.0) / 420.0));
         scale = Math.max(0.55, scale);
         panelWidth = scaled(740);
@@ -83,8 +85,8 @@ public final class AccountManagerScreen extends Screen {
         int actionsY = panelY + scaled(202);
         int actionGap = scaled(6);
         int actionWidth = (panelWidth - scaled(28) - actionGap * 2) / 3;
-        addDrawableChild(ButtonWidget.builder(Text.literal("بدء المحدد · Reg → Slot 1 → 39 → TPA"), b -> {
-            manager.startSelected(Set.copyOf(selected), serverAddress, MultiAccountManager.ACCOUNTS.size());
+        addDrawableChild(ButtonWidget.builder(Text.literal("تشغيل تدوير 6 حسابات"), b -> {
+            manager.startRotation(serverAddress);
         }).dimensions(left, actionsY, actionWidth, scaled(23)).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("فصل المحدد"), b -> {
             manager.stopSelected(Set.copyOf(selected));
@@ -179,6 +181,14 @@ public final class AccountManagerScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        List<String> latestAccounts = MultiAccountManager.ACCOUNTS;
+        if (!latestAccounts.equals(renderedAccounts)) {
+            AccountManagerScreen refreshed = new AccountManagerScreen(manager, serverAddress);
+            if (latestAccounts.contains(focusedAccount)) refreshed.focusedAccount = focusedAccount;
+            refreshed.selected.addAll(selected);
+            client.setScreen(refreshed);
+            return;
+        }
         context.fill(0, 0, width, height, 0xB8070B12);
         context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xF019222D);
         context.fill(panelX, panelY, panelX + panelWidth, panelY + scaled(3), 0xFF45C6B0);
@@ -186,7 +196,7 @@ public final class AccountManagerScreen extends Screen {
                 width / 2, panelY + scaled(13), 0xFFF4F7FA);
         context.drawCenteredTextWithShadow(textRenderer,
                 Text.literal("Server: " + serverAddress + "  |  Online: " + manager.activeCount()
-                        + "  |  Selected: " + selected.size() + "  |  Batch: 6 · 5s spacing · 10s pause"),
+                        + "  |  Active limit: 6  |  Random account rotation"),
                 width / 2, panelY + scaled(32), 0xFF9DB4C5);
 
         refreshAccountButtons();
@@ -201,7 +211,7 @@ public final class AccountManagerScreen extends Screen {
         context.drawCenteredTextWithShadow(textRenderer, Text.literal(last),
                 width / 2, panelY + scaled(324), 0xFFB2C1CE);
         context.drawCenteredTextWithShadow(textRenderer,
-                Text.literal("Start order is shuffled automatically · No automatic reconnect after disconnect"),
+                Text.literal("After /tpa: 15s online · 2s replacement cooldown · fresh names every 15 accounts"),
                 width / 2, panelY + scaled(350), 0xFF8397A8);
     }
 
