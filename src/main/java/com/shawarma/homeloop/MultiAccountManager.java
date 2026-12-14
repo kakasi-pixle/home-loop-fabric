@@ -1028,10 +1028,11 @@ public final class MultiAccountManager {
                     Map.of()
             ));
             account.joinState = JoinState.WAITING_FOR_ENTRY;
-            account.joinDeadline = System.currentTimeMillis() + 45_000L;
-            account.lastMessage = "تم اختيار slot 39. في انتظار تأكيد دخول السيرفر ثم إرسال /tpa el_eswad.";
+            account.joinDeadline = System.currentTimeMillis() + 15_000L;
+            account.lastMessage = "تم اختيار slot 39. سيتم إرسال /tpa el_eswad بعد ثانية.";
             account.updatedAt = System.currentTimeMillis();
             trace(account, "JOIN FLOW: clicked configured menu slot " + account.joinEmeraldSlot);
+            scheduler.schedule(() -> sendTpaAndScheduleDisconnect(account), 1_000L, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
             stopJoinFlow(account, "فشل اختيار Emerald: " + safeMessage(exception));
         }
