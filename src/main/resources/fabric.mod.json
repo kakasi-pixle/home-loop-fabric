@@ -3,7 +3,7 @@
   "id": "el_eswad_performance",
   "version": "${version}",
   "name": "El Eswad Performance",
-  "description": "Always-on ultra-low-load idle mode for Minecraft 1.21.11.",
+  "description": "Always-on lightweight performance settings for Minecraft 1.21.11.",
   "authors": ["El Eswad"],
   "environment": "client",
   "entrypoints": {
@@ -11,9 +11,6 @@
       "com.shawarma.performance.PerformanceClient"
     ]
   },
-  "mixins": [
-    "el_eswad_performance.mixins.json"
-  ],
   "depends": {
     "fabricloader": ">=0.18.1",
     "minecraft": "1.21.11",

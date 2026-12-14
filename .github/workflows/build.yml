@@ -27,6 +27,6 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: el-eswad-performance-1.21.11-1.1.0
-          path: build/libs/*-1.1.0.jar
+          name: el-eswad-performance-1.21.11-1.2.0
+          path: build/libs/*-1.2.0.jar
           if-no-files-found: error

@@ -1,31 +1,31 @@
 # El Eswad Performance — Fabric 1.21.11
 
-A permanent idle profile for keeping Minecraft open with very low local rendering load.
+Always-on performance profile. No activation screen, hotkey, or toggle.
 
-## Behavior
+## Gameplay stays normal
 
-- Starts automatically; no activation, hotkey, or toggle.
-- Cancels in-world rendering (terrain, sky, fluids, entities, and block entities).
-- Hides the in-game HUD while leaving Minecraft menus available, including Esc.
-- Render Distance: 1
-- Simulation Distance option: 1
-- Frame-rate cap: 10 FPS
-- Inactivity limit: AFK
+- World, sky, blocks, fluids, entities, and block entities are rendered normally.
+- Hotbar, crosshair, player HUD, inventory, menus, and normal clicks remain available.
+- Chat is visible and usable.
+- Master audio is restored to normal volume.
+- No rendering is cancelled and no entity or armor layers are hidden.
+
+## Automatic performance settings
+
+- Render Distance: **1**
+- Simulation Distance option: **1**
+- Maximum frame rate: **30 FPS**
 - VSync: off
-- Master volume: 0
-- Chat visibility: hidden
-- Entity distance scale: minimum intended value
-- Clouds and weather radius: 0
+- Clouds: off
+- Weather rendering radius: 0
 - Particles: Minimal
-- Biome blend, chunk fade, mipmaps, anisotropic filtering: minimum
-- Entity shadows, ambient occlusion, vignette: off
-- Lightning flashes and screen effects: reduced/disabled
+- Biome blend and chunk fade: minimum
+- Mipmap levels and anisotropic filtering: minimum
+- Entity shadows and ambient occlusion: off
 
-## Limits
+## Notes
 
-This is a local display and client-settings profile. It does not stop Minecraft networking or server-side simulation, and it cannot force a multiplayer server to use simulation distance 1. Hiding chat locally does not stop chat packets from arriving. Muting audio does not necessarily prevent every sound asset from being loaded.
-
-The window and game process remain open. Use Esc to reach the game menu and exit. The world is intentionally not visible while connected to a world.
+The mod keeps the normal Minecraft world and input handling available. Simulation distance is a client option; multiplayer servers still control their own server-side simulation. This profile reduces local rendering detail but does not stop networking or server updates.
 
 ## Build
 
