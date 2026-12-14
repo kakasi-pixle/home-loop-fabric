@@ -9,10 +9,10 @@ The active list is `licenses/active.json`. Do not edit it manually; use the sign
 Python 3.10+ and OpenSSL 3.x.
 
 ## Add a key
-Place `manage_licenses.py` and `license-private.pem` in your Codespace, then run from the repository root:
+Unzip the separate admin bundle into your Codespace root (or copy its `license-private.pem` file there). The repository also contains `tools/manage_licenses.py`. From the repository root, run:
 
 ```bash
-python manage_licenses.py add --private-key license-private.pem --days 0
+python tools/manage_licenses.py add --private-key license-private.pem --days 0
 ```
 
 Use `--days 30` for a 30-day key or `--count 5` to create five keys. The generated access key is printed once; save it and share it privately.
@@ -20,8 +20,8 @@ Use `--days 30` for a 30-day key or `--count 5` to create five keys. The generat
 ## List and revoke
 
 ```bash
-python manage_licenses.py list
-python manage_licenses.py remove --private-key license-private.pem --id LICENSE-ID
+python tools/manage_licenses.py list
+python tools/manage_licenses.py remove --private-key license-private.pem --id LICENSE-ID
 ```
 
 After add/remove, publish the signed list:
