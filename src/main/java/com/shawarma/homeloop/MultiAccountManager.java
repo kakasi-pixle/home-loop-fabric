@@ -68,9 +68,10 @@ import java.util.function.Consumer;
 
 public final class MultiAccountManager {
     private static final int ACCOUNT_POOL_SIZE = 15;
-    public static final List<String> ACCOUNTS = generateRandomAccounts();
+    private static final int ACTIVE_ACCOUNT_SLOTS = 6;
+    public static volatile List<String> ACCOUNTS = List.of();
 
-    private static final int HARD_MAX_CONNECTIONS = 15;
+    private static final int HARD_MAX_CONNECTIONS = ACTIVE_ACCOUNT_SLOTS;
     private static final long START_SPACING_MS = 5_000L;
     private static final int BATCH_SIZE = 6;
     private static final long BATCH_PAUSE_MS = 10_000L;
@@ -119,15 +120,25 @@ public final class MultiAccountManager {
     private final Consumer<String> statusConsumer;
     private volatile int maxConnections = HARD_MAX_CONNECTIONS;
     private volatile String primarySessionUsername = "";
+    private final List<String> generatedNamePool = new ArrayList<>();
+    private int generatedNameIndex;
+    private volatile boolean rotationEnabled;
+    private volatile InetSocketAddress rotationAddress;
+    private int rotationNextIndex;
     private long nextStartSlotAt;
     private int scheduledInBatch;
     private volatile boolean closed;
 
     public MultiAccountManager(Path configDirectory, Consumer<String> statusConsumer) {
         this.statusConsumer = statusConsumer;
-        for (String username : ACCOUNTS) {
+        generatedNamePool.addAll(generateRandomAccounts(ACCOUNT_POOL_SIZE));
+        List<String> initialAccounts = new ArrayList<>(ACTIVE_ACCOUNT_SLOTS);
+        for (int i = 0; i < ACTIVE_ACCOUNT_SLOTS; i++) {
+            String username = nextGeneratedUsername();
+            initialAccounts.add(username);
             accounts.put(username, new AccountSession(username));
         }
+        ACCOUNTS = List.copyOf(initialAccounts);
         scheduler.scheduleAtFixedRate(this::tickHomeLoops, 250L, 250L, TimeUnit.MILLISECONDS);
     }
 
@@ -163,6 +174,48 @@ public final class MultiAccountManager {
             }
             startSelectedInternal(requested, address);
         });
+    }
+
+    public void startRotation(String serverAddress) {
+        if (closed) return;
+        scheduler.execute(() -> {
+            InetSocketAddress address;
+            try {
+                address = parseAddress(serverAddress);
+            } catch (RuntimeException exception) {
+                notifyStatus("عنوان السيرفر غير صالح: " + safeMessage(exception));
+                return;
+            }
+
+            if (rotationEnabled) {
+                notifyStatus("التدوير التلقائي شغال بالفعل.");
+                return;
+            }
+            if (activeCount() > 0) {
+                notifyStatus("افصل الجلسات الحالية أولًا قبل بدء تدوير الحسابات.");
+                return;
+            }
+
+            rotationAddress = address;
+            rotationEnabled = true;
+            rotationNextIndex = 0;
+            maxConnections = ACTIVE_ACCOUNT_SLOTS;
+            notifyStatus("بدأ تدوير 6 حسابات عشوائية. الحساب التالي يبدأ بعد إرسال تسجيل السابق.");
+            launchNextRotationAccount();
+        });
+    }
+
+    private void launchNextRotationAccount() {
+        if (!rotationEnabled || rotationAddress == null || activeCount() >= ACTIVE_ACCOUNT_SLOTS) return;
+        List<String> names = ACCOUNTS;
+        while (rotationNextIndex < names.size()) {
+            String username = names.get(rotationNextIndex++);
+            AccountSession account = accounts.get(username);
+            if (account != null && !account.isActive()) {
+                startOne(account, rotationAddress);
+                return;
+            }
+        }
     }
 
     public void stopSelected(Collection<String> selected) {
@@ -336,6 +389,9 @@ public final class MultiAccountManager {
 
     public void stopAll() {
         if (closed) return;
+        rotationEnabled = false;
+        rotationAddress = null;
+        rotationNextIndex = 0;
         scheduler.execute(() -> {
             for (AccountSession account : accounts.values()) {
                 stopInternal(account, "All accounts stopped.");
@@ -545,6 +601,7 @@ public final class MultiAccountManager {
                 public void disconnected(DisconnectedEvent event) {
                     scheduler.execute(() -> {
                         if (account.connection == nextSession) {
+                            boolean shouldReplace = account.loggedIn || account.registrationFlowStarted;
                             account.connection = null;
                             account.loggedIn = false;
                             account.homeState = HomeState.OFF;
@@ -563,6 +620,9 @@ public final class MultiAccountManager {
                             trace(account, account.lastMessage);
                             notifyStatus(account.username + " اتفصل: " + disconnectReason
                                     + ". تم إيقاف إعادة المحاولة لمدة " + (cooldown / 1000L) + " ثانية.");
+                            if (rotationEnabled && shouldReplace) {
+                                scheduleRotationReplacement(account);
+                            }
                         }
                     });
                 }
@@ -923,6 +983,9 @@ public final class MultiAccountManager {
         try {
             expectedSession.send(new ServerboundChatCommandPacket("reg kilo kilo"));
             trace(account, "REGISTRATION COMMAND SENT");
+            if (rotationEnabled) {
+                scheduler.schedule(this::launchNextRotationAccount, 500L, TimeUnit.MILLISECONDS);
+            }
             scheduler.schedule(() -> useFirstHotbarSlot(account, expectedSession), 1_500L, TimeUnit.MILLISECONDS);
         } catch (RuntimeException exception) {
             stopJoinFlow(account, "فشل إرسال أمر التسجيل: " + safeMessage(exception));
@@ -972,17 +1035,18 @@ public final class MultiAccountManager {
             account.tpaSent = true;
             account.joinState = JoinState.OFF;
             account.joinDeadline = 0L;
-            account.disconnectAfterTpaAt = System.currentTimeMillis() + 20_000L;
-            account.lastMessage = "تم إرسال /tpa el_eswad. سيظل الحساب متصلًا 20 ثانية ثم ينفصل.";
+            account.disconnectAfterTpaAt = System.currentTimeMillis() + 15_000L;
+            account.lastMessage = "تم إرسال /tpa el_eswad. سيظل الحساب متصلًا 15 ثانية ثم ينفصل.";
             account.updatedAt = System.currentTimeMillis();
-            trace(account, "TPA SENT: /tpa el_eswad; disconnect scheduled in 20 seconds");
-            notifyStatus(account.username + " أرسل /tpa el_eswad؛ الفصل بعد 20 ثانية.");
+            trace(account, "TPA SENT: /tpa el_eswad; disconnect scheduled in 15 seconds");
+            notifyStatus(account.username + " أرسل /tpa el_eswad؛ الفصل بعد 15 ثانية.");
             scheduler.schedule(() -> {
                 if (!closed && account.connection == expectedSession && expectedSession.isConnected()
                         && account.tpaSent) {
-                    stopInternal(account, "تم الفصل بعد 20 ثانية من إرسال /tpa el_eswad.");
+                    stopInternal(account, "تم الفصل بعد 15 ثانية من إرسال /tpa el_eswad.");
+                    scheduleRotationReplacement(account);
                 }
-            }, 20L, TimeUnit.SECONDS);
+            }, 15L, TimeUnit.SECONDS);
         } catch (RuntimeException exception) {
             account.lastMessage = "فشل إرسال /tpa el_eswad: " + safeMessage(exception);
             account.updatedAt = System.currentTimeMillis();
@@ -1162,6 +1226,45 @@ public final class MultiAccountManager {
         });
     }
 
+    private void scheduleRotationReplacement(AccountSession oldAccount) {
+        if (!rotationEnabled || oldAccount == null || oldAccount.rotationReplacementScheduled) return;
+        oldAccount.rotationReplacementScheduled = true;
+        scheduler.schedule(() -> {
+            if (!rotationEnabled) return;
+            int slot = ACCOUNTS.indexOf(oldAccount.username);
+            if (slot < 0) return;
+
+            accounts.remove(oldAccount.username, oldAccount);
+            String username = nextGeneratedUsername();
+            AccountSession replacement = new AccountSession(username);
+            List<String> updatedNames = new ArrayList<>(ACCOUNTS);
+            updatedNames.set(slot, username);
+            ACCOUNTS = List.copyOf(updatedNames);
+            accounts.put(username, replacement);
+
+            notifyStatus("تم استبدال " + oldAccount.username + " بحساب عشوائي جديد بعد مهلة ثانيتين.");
+            InetSocketAddress address = rotationAddress;
+            if (address != null && rotationEnabled) {
+                startOne(replacement, address);
+            }
+        }, 2L, TimeUnit.SECONDS);
+    }
+
+    private String nextGeneratedUsername() {
+        while (true) {
+            if (generatedNameIndex >= generatedNamePool.size()) {
+                generatedNamePool.clear();
+                generatedNamePool.addAll(generateRandomAccounts(ACCOUNT_POOL_SIZE));
+                generatedNameIndex = 0;
+            }
+            String candidate = generatedNamePool.get(generatedNameIndex++);
+            if (!accounts.containsKey(candidate)
+                    && !candidate.equalsIgnoreCase(primarySessionUsername)) {
+                return candidate;
+            }
+        }
+    }
+
     private void stopInternal(AccountSession account, String reason) {
         if (account == null) return;
         ClientSession oldSession = account.connection;
@@ -1207,7 +1310,7 @@ public final class MultiAccountManager {
     }
 
     private static int clampLimit(int limit) {
-        return Math.max(1, Math.min(HARD_MAX_CONNECTIONS, limit));
+        return Math.max(1, Math.min(ACTIVE_ACCOUNT_SLOTS, limit));
     }
 
     private static List<String> normalizeSelection(Collection<String> selected) {
@@ -1234,11 +1337,11 @@ public final class MultiAccountManager {
         return value;
     }
 
-    private static List<String> generateRandomAccounts() {
+    private static List<String> generateRandomAccounts(int count) {
         SecureRandom random = new SecureRandom();
         String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
         Set<String> generated = new LinkedHashSet<>();
-        while (generated.size() < ACCOUNT_POOL_SIZE) {
+        while (generated.size() < count) {
             StringBuilder username = new StringBuilder("Homes");
             for (int i = 0; i < 9; i++) {
                 username.append(alphabet.charAt(random.nextInt(alphabet.length())));
@@ -1336,6 +1439,7 @@ public final class MultiAccountManager {
         private volatile boolean registrationFlowStarted;
         private volatile boolean tpaSent;
         private volatile long disconnectAfterTpaAt;
+        private volatile boolean rotationReplacementScheduled;
 
         private AccountSession(String username) {
             this.username = username;
