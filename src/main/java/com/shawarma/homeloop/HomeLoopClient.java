@@ -2,6 +2,7 @@ package com.shawarma.homeloop;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
@@ -21,6 +22,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
 
 public final class HomeLoopClient implements ClientModInitializer {
     private static final int MAX_LOG_LINES = 40;
@@ -38,6 +40,8 @@ public final class HomeLoopClient implements ClientModInitializer {
     private static final Deque<String> LOG_LINES = new ArrayDeque<>();
     private static KeyBinding toggleKey;
     private static KeyBinding settingsKey;
+    private static KeyBinding accountManagerKey;
+    private static MultiAccountManager accountManager;
 
     private static boolean enabled;
     private static boolean wasDead;
@@ -73,13 +77,37 @@ public final class HomeLoopClient implements ClientModInitializer {
                 "key.homes_client.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_EQUAL, category));
         settingsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.homes_client.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, category));
+        accountManagerKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.homes_client.account_manager", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, category));
+
+        accountManager = new MultiAccountManager(
+                FabricLoader.getInstance().getConfigDir(),
+                status -> MinecraftClient.getInstance().execute(() -> {
+                    MinecraftClient current = MinecraftClient.getInstance();
+                    addLog("[Accounts] " + status);
+                    if (current.player != null) {
+                        current.player.sendMessage(Text.literal("[Homes Client] " + status), false);
+                    } else if (current.inGameHud != null) {
+                        current.inGameHud.getChatHud().addMessage(Text.literal("[Homes Client] " + status));
+                    }
+                })
+        );
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            if (accountManager != null) accountManager.shutdown();
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             LicenseManager.tick(client);
+            if (accountManager != null) {
+                accountManager.updatePrimarySessionUsername(client.getSession().getUsername());
+            }
             while (toggleKey.wasPressed()) toggleAutomation(client);
             while (settingsKey.wasPressed()) openSettings(client);
 
             if (!LicenseManager.isAuthenticated()) {
+                while (accountManagerKey.wasPressed()) {
+                    client.setScreen(new ActivationScreen(client.currentScreen));
+                }
                 if (enabled) {
                     enabled = false;
                     AutoHomeConfig.autoHomeEnabled = false;
@@ -93,6 +121,7 @@ public final class HomeLoopClient implements ClientModInitializer {
                 return;
             }
 
+            while (accountManagerKey.wasPressed()) openAccountManager(client);
             if (client.player == null || client.world == null) return;
 
             long now = System.currentTimeMillis();
@@ -129,6 +158,51 @@ public final class HomeLoopClient implements ClientModInitializer {
         });
     }
 
+
+    private static void openAccountManager(MinecraftClient client) {
+        if (!LicenseManager.isAuthenticated()) {
+            client.setScreen(new ActivationScreen(client.currentScreen));
+            return;
+        }
+        if (accountManager == null) {
+            message(client, "Account Center is not ready.");
+            return;
+        }
+        if (client.player == null || client.world == null) {
+            message(client, "ادخل السيرفر أولًا، ثم اضغط F8 لفتح مدير الحسابات.");
+            return;
+        }
+        var server = client.getCurrentServerEntry();
+        if (server == null || server.address == null || server.address.isBlank()) {
+            message(client, "لم أستطع قراءة عنوان السيرفر الحالي.");
+            return;
+        }
+        client.setScreen(new AccountManagerScreen(accountManager, server.address));
+    }
+
+    static boolean isHomeLoopEnabledForAccount(
+            MinecraftClient client, MultiAccountManager manager, String username
+    ) {
+        if (client != null && client.getSession().getUsername().equalsIgnoreCase(username)) {
+            return enabled;
+        }
+        return manager.isHomeLoopEnabled(username);
+    }
+
+    static void toggleHomeLoopForAccount(
+            MinecraftClient client, MultiAccountManager manager, String username
+    ) {
+        if (client != null && client.getSession().getUsername().equalsIgnoreCase(username)) {
+            if (client.player == null || client.world == null) {
+                message(client, "الحساب الأساسي غير متصل حاليًا.");
+                return;
+            }
+            toggleAutomation(client);
+            return;
+        }
+        manager.toggleHomeLoop(username);
+    }
+
     private static void openSettings(MinecraftClient client) {
         if (!LicenseManager.isAuthenticated()) {
             client.setScreen(new ActivationScreen(client.currentScreen));
@@ -138,6 +212,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     static void onLicenseRevoked(MinecraftClient client, String reason) {
+        if (accountManager != null) accountManager.stopAll();
         enabled = false;
         AutoHomeConfig.autoHomeEnabled = false;
         AutoHomeConfig.save();
@@ -150,6 +225,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     static void logout(MinecraftClient client) {
+        if (accountManager != null) accountManager.stopAll();
         LicenseManager.logout();
         enabled = false;
         AutoHomeConfig.autoHomeEnabled = false;
