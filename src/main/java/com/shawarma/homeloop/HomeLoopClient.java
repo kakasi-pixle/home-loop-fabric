@@ -66,13 +66,13 @@ public final class HomeLoopClient implements ClientModInitializer {
         AutoHomeConfig.autoHomeEnabled = false;
         AutoHomeConfig.save();
         nextCycleAt = 0L;
-        addLog("[Info] el_eswad client loaded.");
+        addLog("[Info] Homes Client loaded.");
 
-        KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("el_eswad_client", "general"));
+        KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("homes_client", "general"));
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.el_eswad_client.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_EQUAL, category));
+                "key.homes_client.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_EQUAL, category));
         settingsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.el_eswad_client.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, category));
+                "key.homes_client.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, category));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             LicenseManager.tick(client);
@@ -162,7 +162,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     static void setAutoHomeEnabled(MinecraftClient client, boolean value) {
         if (value && !LicenseManager.isAuthenticated()) {
-            message(client, "Enter a valid access key to use el_eswad client.");
+            message(client, "Enter a valid access key to use Homes Client.");
             client.setScreen(new ActivationScreen(client.currentScreen));
             return;
         }
@@ -498,7 +498,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
     private static void message(MinecraftClient client, String text) {
         if (client != null && client.player != null) {
-            client.player.sendMessage(Text.literal("[el_eswad] " + text), false);
+            client.player.sendMessage(Text.literal("[Homes Client] " + text), false);
         }
         addLog("[Info] " + text);
     }
