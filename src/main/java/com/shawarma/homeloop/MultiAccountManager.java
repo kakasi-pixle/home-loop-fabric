@@ -919,9 +919,9 @@ public final class MultiAccountManager {
                     trace(account, account.lastMessage);
                 } else {
                     account.homeState = HomeState.WAITING_FOR_NEXT;
-                    account.homeDeadline = now + AutoHomeConfig.cooldownMs();
+                    account.homeDeadline = now + AutoHomeConfig.repeatIntervalMs();
                     account.lastMessage = "القائمة اتقفلت. المحاولة التالية بعد "
-                            + AutoHomeConfig.cooldownSeconds + " ثانية.";
+                            + AutoHomeConfig.repeatIntervalSeconds + " ثانية.";
                 }
             } else if (account.homeState == HomeState.WAITING_FOR_NEXT && now >= account.homeDeadline) {
                 requestHome(account);
