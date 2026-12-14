@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "el_eswad_client",
+  "id": "homes_client",
   "version": "${version}",
-  "name": "el_eswad client",
-  "description": "Compact client-side home automation with death-only or timed triggers and configurable home commands.",
-  "authors": ["el_eswad"],
+  "name": "Homes Client",
+  "description": "Homes Client: compact client-side home automation with death-only or timed triggers and configurable home commands.",
+  "authors": ["Homes Client"],
   "environment": "client",
   "entrypoints": {
     "client": [
