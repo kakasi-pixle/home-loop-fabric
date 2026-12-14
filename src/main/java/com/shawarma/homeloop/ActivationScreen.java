@@ -19,11 +19,11 @@ public final class ActivationScreen extends Screen {
     private TextFieldWidget keyField;
 
     public ActivationScreen(Screen parent) {
-        this(parent, "Enter your el_eswad access key.");
+        this(parent, "Enter your Homes Client access key.");
     }
 
     public ActivationScreen(Screen parent, String message) {
-        super(Text.literal("el_eswad client activation"));
+        super(Text.literal("Homes Client activation"));
         this.parent = parent;
         this.message = message;
     }
@@ -79,7 +79,7 @@ public final class ActivationScreen extends Screen {
         context.fill(panelX, panelY, panelX + panelWidth, panelY + 3, 0xFF45C6B0);
         context.fill(panelX + 20, panelY + 51, panelX + panelWidth - 20, panelY + 52, 0xFF354655);
 
-        context.drawCenteredTextWithShadow(textRenderer, Text.literal("el_eswad client"),
+        context.drawCenteredTextWithShadow(textRenderer, Text.literal("Homes Client"),
                 width / 2, panelY + 17, 0xFFF4F7FA);
         context.drawCenteredTextWithShadow(textRenderer, Text.literal("LICENSE ACTIVATION"),
                 width / 2, panelY + 34, 0xFF8DA5B8);
