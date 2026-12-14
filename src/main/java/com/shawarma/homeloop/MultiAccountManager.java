@@ -457,7 +457,7 @@ public final class MultiAccountManager {
             nextStartSlotAt = startAt + START_SPACING_MS;
             scheduledInBatch++;
             if (scheduledInBatch >= BATCH_SIZE) {
-                nextStartSlotAt += BATCH_PAUSE_MS;
+                nextStartSlotAt = startAt + BATCH_PAUSE_MS;
                 scheduledInBatch = 0;
             }
 
