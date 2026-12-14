@@ -6,4 +6,4 @@ pluginManagement {
     }
 }
 
-rootProject.name = "home-loop-fabric"
+rootProject.name = "homes-client"
