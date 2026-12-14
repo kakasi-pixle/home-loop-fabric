@@ -15,6 +15,7 @@ public final class AutoHomeConfig {
     public static volatile boolean intervalModeEnabled = false;
     public static volatile boolean sendHomeCommand = true;
     public static volatile boolean sendTownHomeCommand = true;
+    public static volatile boolean homeOnDeathEnabled = true;
 
     public static volatile double repeatIntervalSeconds = 8.0;
     public static volatile double retrySeconds = 1.0;
@@ -48,6 +49,7 @@ public final class AutoHomeConfig {
             intervalModeEnabled = Boolean.parseBoolean(properties.getProperty("intervalModeEnabled", "false"));
             sendHomeCommand = Boolean.parseBoolean(properties.getProperty("sendHomeCommand", "true"));
             sendTownHomeCommand = Boolean.parseBoolean(properties.getProperty("sendTownHomeCommand", "true"));
+            homeOnDeathEnabled = Boolean.parseBoolean(properties.getProperty("homeOnDeathEnabled", "true"));
 
             // New timing defaults intentionally replace the old 1.1s cycle / 3s retry.
             repeatIntervalSeconds = clamp(readDouble(properties, "repeatIntervalSeconds", 8.0), 1.0, 120.0);
@@ -78,6 +80,7 @@ public final class AutoHomeConfig {
         properties.setProperty("intervalModeEnabled", Boolean.toString(intervalModeEnabled));
         properties.setProperty("sendHomeCommand", Boolean.toString(sendHomeCommand));
         properties.setProperty("sendTownHomeCommand", Boolean.toString(sendTownHomeCommand));
+        properties.setProperty("homeOnDeathEnabled", Boolean.toString(homeOnDeathEnabled));
         properties.setProperty("repeatIntervalSeconds", Double.toString(repeatIntervalSeconds));
         properties.setProperty("retrySeconds", Double.toString(retrySeconds));
         properties.setProperty("waitSeconds", Double.toString(waitSeconds));
