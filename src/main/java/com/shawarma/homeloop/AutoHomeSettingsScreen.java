@@ -20,7 +20,7 @@ public final class AutoHomeSettingsScreen extends Screen {
     private double scale;
 
     public AutoHomeSettingsScreen(Screen parent) {
-        super(Text.literal("el_eswad client"));
+        super(Text.literal("Homes Client"));
         this.parent = parent;
     }
 
@@ -162,7 +162,7 @@ public final class AutoHomeSettingsScreen extends Screen {
         context.fill(panelX + scaled(18), panelY + scaled(43),
                 panelX + panelWidth - scaled(18), panelY + scaled(44), 0xFF354655);
 
-        context.drawCenteredTextWithShadow(textRenderer, Text.literal("el_eswad client"),
+        context.drawCenteredTextWithShadow(textRenderer, Text.literal("Homes Client"),
                 width / 2, py(16), 0xFFF4F7FA);
         context.drawCenteredTextWithShadow(textRenderer, Text.literal("AUTO HOME  /  CONTROL CENTER"),
                 width / 2, py(31), 0xFF8DA5B8);
