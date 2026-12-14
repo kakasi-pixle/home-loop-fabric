@@ -10,15 +10,17 @@ import java.util.Properties;
 public final class AutoHomeConfig {
     private static Path configFile;
 
-    public static volatile double guiScale = 0.85;
+    public static volatile double guiScale = 0.90;
     public static volatile boolean autoHomeEnabled = false;
-    public static volatile boolean homeOnDeathEnabled = true;
+    public static volatile boolean intervalModeEnabled = false;
+    public static volatile boolean sendHomeCommand = true;
+    public static volatile boolean sendTownHomeCommand = true;
 
-    public static volatile double cooldownSeconds = 1.1;
-    public static volatile double bedClickSeconds = 1.1;
-    public static volatile double waitSeconds = 1.1;
-    public static volatile double retrySeconds = 3.0;
-    public static volatile double closeSeconds = 1.1;
+    public static volatile double repeatIntervalSeconds = 8.0;
+    public static volatile double retrySeconds = 1.0;
+    public static volatile double waitSeconds = 0.3;
+    public static volatile double bedClickSeconds = 0.2;
+    public static volatile double closeSeconds = 0.3;
     public static volatile double deathDelaySeconds = 0.0;
     public static volatile long homePressCount = 0L;
 
@@ -26,27 +28,42 @@ public final class AutoHomeConfig {
     }
 
     public static synchronized void load(Path directory) {
-        configFile = directory.resolve("homeloop-auto-home.properties");
-        if (!Files.exists(configFile)) {
+        Path currentFile = directory.resolve("el-eswad-client.properties");
+        Path legacyFile = directory.resolve("homeloop-auto-home.properties");
+        configFile = currentFile;
+
+        Path source = Files.exists(currentFile) ? currentFile : legacyFile;
+        if (!Files.exists(source)) {
             save();
             return;
         }
 
         Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(configFile)) {
+        try (InputStream input = Files.newInputStream(source)) {
             properties.load(input);
-            guiScale = clamp(readDouble(properties, "guiScale", 0.85), 0.70, 1.10);
+            guiScale = clamp(readDouble(properties, "guiScale", 0.90), 0.65, 1.00);
             autoHomeEnabled = Boolean.parseBoolean(properties.getProperty("autoHomeEnabled", "false"));
-            homeOnDeathEnabled = Boolean.parseBoolean(properties.getProperty("homeOnDeathEnabled", "true"));
-            cooldownSeconds = clamp(readDouble(properties, "cooldownSeconds", 1.1), 0.1, 30.0);
-            bedClickSeconds = clamp(readDouble(properties, "bedClickSeconds", 1.1), 0.0, 5.0);
-            waitSeconds = clamp(readDouble(properties, "waitSeconds", 1.1), 0.0, 5.0);
-            retrySeconds = clamp(readDouble(properties, "retrySeconds", 3.0), 0.5, 15.0);
-            closeSeconds = clamp(readDouble(properties, "closeSeconds", 1.1), 0.0, 5.0);
+            intervalModeEnabled = Boolean.parseBoolean(properties.getProperty("intervalModeEnabled", "false"));
+            sendHomeCommand = Boolean.parseBoolean(properties.getProperty("sendHomeCommand", "true"));
+            sendTownHomeCommand = Boolean.parseBoolean(properties.getProperty("sendTownHomeCommand", "true"));
+
+            // New timing defaults intentionally replace the old 1.1s cycle / 3s retry.
+            repeatIntervalSeconds = clamp(readDouble(properties, "repeatIntervalSeconds", 8.0), 1.0, 120.0);
+            retrySeconds = clamp(readDouble(properties, "retrySeconds", 1.0), 0.1, 5.0);
+            waitSeconds = clamp(readDouble(properties, "waitSeconds", 0.3), 0.1, 5.0);
+            bedClickSeconds = clamp(readDouble(properties, "bedClickSeconds", 0.2), 0.0, 2.0);
+            closeSeconds = clamp(readDouble(properties, "closeSeconds", 0.3), 0.0, 2.0);
             deathDelaySeconds = clamp(readDouble(properties, "deathDelaySeconds", 0.0), 0.0, 10.0);
             homePressCount = Math.max(0L, readLong(properties, "homePressCount", 0L));
+
+            // Migrate old settings without carrying forward the old 3-second retry.
+            if (!Files.exists(currentFile)) {
+                retrySeconds = 1.0;
+                repeatIntervalSeconds = 8.0;
+                save();
+            }
         } catch (IOException exception) {
-            System.err.println("[Home Loop] Could not load settings: " + exception.getMessage());
+            System.err.println("[el_eswad client] Could not load settings: " + exception.getMessage());
         }
     }
 
@@ -56,11 +73,13 @@ public final class AutoHomeConfig {
         Properties properties = new Properties();
         properties.setProperty("guiScale", Double.toString(guiScale));
         properties.setProperty("autoHomeEnabled", Boolean.toString(autoHomeEnabled));
-        properties.setProperty("homeOnDeathEnabled", Boolean.toString(homeOnDeathEnabled));
-        properties.setProperty("cooldownSeconds", Double.toString(cooldownSeconds));
-        properties.setProperty("bedClickSeconds", Double.toString(bedClickSeconds));
-        properties.setProperty("waitSeconds", Double.toString(waitSeconds));
+        properties.setProperty("intervalModeEnabled", Boolean.toString(intervalModeEnabled));
+        properties.setProperty("sendHomeCommand", Boolean.toString(sendHomeCommand));
+        properties.setProperty("sendTownHomeCommand", Boolean.toString(sendTownHomeCommand));
+        properties.setProperty("repeatIntervalSeconds", Double.toString(repeatIntervalSeconds));
         properties.setProperty("retrySeconds", Double.toString(retrySeconds));
+        properties.setProperty("waitSeconds", Double.toString(waitSeconds));
+        properties.setProperty("bedClickSeconds", Double.toString(bedClickSeconds));
         properties.setProperty("closeSeconds", Double.toString(closeSeconds));
         properties.setProperty("deathDelaySeconds", Double.toString(deathDelaySeconds));
         properties.setProperty("homePressCount", Long.toString(homePressCount));
@@ -68,27 +87,27 @@ public final class AutoHomeConfig {
         try {
             Files.createDirectories(configFile.getParent());
             try (OutputStream output = Files.newOutputStream(configFile)) {
-                properties.store(output, "Home Loop settings");
+                properties.store(output, "el_eswad client settings");
             }
         } catch (IOException exception) {
-            System.err.println("[Home Loop] Could not save settings: " + exception.getMessage());
+            System.err.println("[el_eswad client] Could not save settings: " + exception.getMessage());
         }
     }
 
-    public static long cooldownMs() {
-        return toMillis(cooldownSeconds);
+    public static long repeatIntervalMs() {
+        return toMillis(repeatIntervalSeconds);
     }
 
-    public static long bedClickMs() {
-        return toMillis(bedClickSeconds);
+    public static long retryMs() {
+        return toMillis(retrySeconds);
     }
 
     public static long waitMs() {
         return toMillis(waitSeconds);
     }
 
-    public static long retryMs() {
-        return toMillis(retrySeconds);
+    public static long bedClickMs() {
+        return toMillis(bedClickSeconds);
     }
 
     public static long closeMs() {

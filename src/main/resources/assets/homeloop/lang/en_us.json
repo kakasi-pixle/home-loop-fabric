@@ -1,5 +1,4 @@
 {
-  "key.homeloop.toggle": "Toggle Auto Home",
-  "key.homeloop.settings": "Auto Home Settings",
-  "key.categories.homeloop.general": "Home Loop"
+  "key.el_eswad_client.toggle": "Toggle el_eswad automation",
+  "key.el_eswad_client.settings": "Open el_eswad client settings"
 }

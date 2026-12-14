@@ -19,75 +19,83 @@ public final class AutoHomeSettingsScreen extends Screen {
     private int panelHeight;
     private double scale;
 
-    private ButtonWidget autoHomeButton;
-    private ButtonWidget homeOnDeathButton;
-
     public AutoHomeSettingsScreen(Screen parent) {
-        super(Text.literal("Auto Home Settings"));
+        super(Text.literal("el_eswad client"));
         this.parent = parent;
     }
 
     @Override
     protected void init() {
-        double fitWidth = Math.max(0.35, (width - 12.0) / 680.0);
-        double fitHeight = Math.max(0.35, (height - 12.0) / 460.0);
+        double fitWidth = Math.max(0.35, (width - 16.0) / 600.0);
+        double fitHeight = Math.max(0.35, (height - 16.0) / 390.0);
         scale = Math.min(AutoHomeConfig.guiScale, Math.min(fitWidth, fitHeight));
-        panelWidth = (int) Math.round(680 * scale);
-        panelHeight = (int) Math.round(460 * scale);
-        panelX = Math.max(6, (width - panelWidth) / 2);
-        panelY = Math.max(6, (height - panelHeight) / 2);
+        panelWidth = (int) Math.round(600 * scale);
+        panelHeight = (int) Math.round(390 * scale);
+        panelX = Math.max(8, (width - panelWidth) / 2);
+        panelY = Math.max(8, (height - panelHeight) / 2);
+
+        addDrawableChild(ButtonWidget.builder(automationLabel(), button -> {
+            HomeLoopClient.setAutoHomeEnabled(client, !AutoHomeConfig.autoHomeEnabled);
+            button.setMessage(automationLabel());
+        }).dimensions(px(20), py(54), pw(270), ph(27)).build());
+
+        addDrawableChild(ButtonWidget.builder(modeLabel(), button -> {
+            AutoHomeConfig.intervalModeEnabled = !AutoHomeConfig.intervalModeEnabled;
+            HomeLoopClient.onTriggerModeChanged(client);
+            button.setMessage(modeLabel());
+        }).dimensions(px(310), py(54), pw(270), ph(27)).build());
+
+        addDrawableChild(ButtonWidget.builder(homeCommandLabel(), button -> {
+            AutoHomeConfig.sendHomeCommand = !AutoHomeConfig.sendHomeCommand;
+            AutoHomeConfig.save();
+            button.setMessage(homeCommandLabel());
+            HomeLoopClient.addLog("[Info] /home command " + (AutoHomeConfig.sendHomeCommand ? "enabled." : "disabled."));
+        }).dimensions(px(20), py(88), pw(270), ph(25)).build());
+
+        addDrawableChild(ButtonWidget.builder(townCommandLabel(), button -> {
+            AutoHomeConfig.sendTownHomeCommand = !AutoHomeConfig.sendTownHomeCommand;
+            AutoHomeConfig.save();
+            button.setMessage(townCommandLabel());
+            HomeLoopClient.addLog("[Info] /t home command " + (AutoHomeConfig.sendTownHomeCommand ? "enabled." : "disabled."));
+        }).dimensions(px(310), py(88), pw(270), ph(25)).build());
+
+        addSecondsSlider(20, 128, 270, "REPEAT INTERVAL", AutoHomeConfig.repeatIntervalSeconds, 1.0, 120.0,
+                value -> AutoHomeConfig.repeatIntervalSeconds = value);
+        addSecondsSlider(310, 128, 270, "RETRY IF NO BED", AutoHomeConfig.retrySeconds, 0.1, 5.0,
+                value -> AutoHomeConfig.retrySeconds = value);
+        addSecondsSlider(20, 170, 270, "MENU WAIT", AutoHomeConfig.waitSeconds, 0.1, 5.0,
+                value -> AutoHomeConfig.waitSeconds = value);
+        addSecondsSlider(310, 170, 270, "BED CLICK DELAY", AutoHomeConfig.bedClickSeconds, 0.0, 2.0,
+                value -> AutoHomeConfig.bedClickSeconds = value);
+        addSecondsSlider(20, 212, 270, "MENU CLOSE DELAY", AutoHomeConfig.closeSeconds, 0.0, 2.0,
+                value -> AutoHomeConfig.closeSeconds = value);
+        addSecondsSlider(310, 212, 270, "DEATH DELAY", AutoHomeConfig.deathDelaySeconds, 0.0, 10.0,
+                value -> AutoHomeConfig.deathDelaySeconds = value);
+
+        addDrawableChild(ButtonWidget.builder(Text.literal("SET HOME"), button -> {
+            HomeLoopClient.sendPlayerCommand(client, "sethome home");
+        }).dimensions(px(20), py(272), pw(125), ph(22)).build());
+
+        addDrawableChild(ButtonWidget.builder(Text.literal("DELETE HOME"), button -> {
+            HomeLoopClient.sendPlayerCommand(client, "delhome home");
+        }).dimensions(px(155), py(272), pw(135), ph(22)).build());
 
         addDrawableChild(new DecimalSlider(
-                panelX + scaled(18), panelY + scaled(47), panelWidth - scaled(36), scaled(22),
-                "GUI SIZE", AutoHomeConfig.guiScale, 0.70, 1.10,
+                px(20), py(320), pw(270), ph(22),
+                "GUI SCALE", AutoHomeConfig.guiScale, 0.65, 1.00,
                 value -> AutoHomeConfig.guiScale = value, true
         ));
 
-        autoHomeButton = ButtonWidget.builder(autoHomeLabel(), button -> {
-            HomeLoopClient.setAutoHomeEnabled(client, !AutoHomeConfig.autoHomeEnabled);
-            button.setMessage(autoHomeLabel());
-        }).dimensions(panelX + scaled(18), panelY + scaled(82), scaled(306), scaled(25)).build();
-        addDrawableChild(autoHomeButton);
-
-        homeOnDeathButton = ButtonWidget.builder(deathLabel(), button -> {
-            AutoHomeConfig.homeOnDeathEnabled = !AutoHomeConfig.homeOnDeathEnabled;
-            AutoHomeConfig.save();
-            button.setMessage(deathLabel());
-            HomeLoopClient.addLog("[Info] Home on Death " + (AutoHomeConfig.homeOnDeathEnabled ? "enabled" : "disabled"));
-        }).dimensions(panelX + scaled(350), panelY + scaled(82), scaled(312), scaled(25)).build();
-        addDrawableChild(homeOnDeathButton);
-
-        addSecondsSlider(18, 126, 306, "HOME COOLDOWN", AutoHomeConfig.cooldownSeconds, 0.1, 30.0,
-                value -> AutoHomeConfig.cooldownSeconds = value);
-        addSecondsSlider(18, 174, 306, "BED CLICK DELAY", AutoHomeConfig.bedClickSeconds, 0.0, 5.0,
-                value -> AutoHomeConfig.bedClickSeconds = value);
-        addSecondsSlider(18, 222, 306, "WAIT DELAY", AutoHomeConfig.waitSeconds, 0.0, 5.0,
-                value -> AutoHomeConfig.waitSeconds = value);
-        addSecondsSlider(18, 270, 306, "RETRY DELAY", AutoHomeConfig.retrySeconds, 0.5, 15.0,
-                value -> AutoHomeConfig.retrySeconds = value);
-        addSecondsSlider(18, 318, 306, "CLOSE SPEED", AutoHomeConfig.closeSeconds, 0.0, 5.0,
-                value -> AutoHomeConfig.closeSeconds = value);
-        addSecondsSlider(350, 126, 312, "DEATH HOME DELAY", AutoHomeConfig.deathDelaySeconds, 0.0, 10.0,
-                value -> AutoHomeConfig.deathDelaySeconds = value);
-
-        addDrawableChild(ButtonWidget.builder(Text.literal("/sethome home"), button -> {
-            HomeLoopClient.sendPlayerCommand(client, "sethome home");
-        }).dimensions(panelX + scaled(350), panelY + scaled(174), scaled(148), scaled(27)).build());
-
-        addDrawableChild(ButtonWidget.builder(Text.literal("/delhome home"), button -> {
-            HomeLoopClient.sendPlayerCommand(client, "delhome home");
-        }).dimensions(panelX + scaled(512), panelY + scaled(174), scaled(150), scaled(27)).build());
-
         addDrawableChild(ButtonWidget.builder(Text.literal("APPLY"), button -> {
             AutoHomeConfig.save();
-            HomeLoopClient.addLog("[Info] Settings applied.");
+            HomeLoopClient.addLog("[Info] Settings saved.");
             client.setScreen(new AutoHomeSettingsScreen(parent));
-        }).dimensions(panelX + scaled(350), panelY + scaled(407), scaled(148), scaled(27)).build());
+        }).dimensions(px(310), py(319), pw(125), ph(25)).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("CLOSE"), button -> {
             AutoHomeConfig.save();
             client.setScreen(parent);
-        }).dimensions(panelX + scaled(512), panelY + scaled(407), scaled(150), scaled(27)).build());
+        }).dimensions(px(445), py(319), pw(135), ph(25)).build());
     }
 
     private void addSecondsSlider(
@@ -95,60 +103,80 @@ public final class AutoHomeSettingsScreen extends Screen {
             double minimum, double maximum, DoubleConsumer consumer
     ) {
         addDrawableChild(new DecimalSlider(
-                panelX + scaled(x), panelY + scaled(y), scaled(width), scaled(23),
+                px(x), py(y), pw(width), ph(22),
                 name, initial, minimum, maximum, consumer, false
         ));
     }
 
-    private Text autoHomeLabel() {
+    private Text automationLabel() {
         return Text.literal("AUTO HOME  ·  " + (AutoHomeConfig.autoHomeEnabled ? "ON" : "OFF"));
     }
 
-    private Text deathLabel() {
-        return Text.literal("HOME ON DEATH  ·  " + (AutoHomeConfig.homeOnDeathEnabled ? "ON" : "OFF"));
+    private Text modeLabel() {
+        return Text.literal("TRIGGER  ·  " + (AutoHomeConfig.intervalModeEnabled
+                ? "EVERY " + format(AutoHomeConfig.repeatIntervalSeconds) + "s"
+                : "ON DEATH ONLY"));
+    }
+
+    private Text homeCommandLabel() {
+        return Text.literal("/home  ·  " + (AutoHomeConfig.sendHomeCommand ? "ON" : "OFF"));
+    }
+
+    private Text townCommandLabel() {
+        return Text.literal("/t home  ·  " + (AutoHomeConfig.sendTownHomeCommand ? "ON" : "OFF"));
+    }
+
+    private static String format(double value) {
+        return String.format(Locale.US, "%.1f", value);
+    }
+
+    private int px(int value) {
+        return panelX + scaled(value);
+    }
+
+    private int py(int value) {
+        return panelY + scaled(value);
+    }
+
+    private int pw(int value) {
+        return scaled(value);
+    }
+
+    private int ph(int value) {
+        return Math.max(14, scaled(value));
     }
 
     private int scaled(int value) {
-        return Math.max(14, (int) Math.round(value * scale));
+        return Math.max(10, (int) Math.round(value * scale));
     }
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        // Do not call Screen.renderBackground here: in 1.21.11 it can request
-        // a second blur pass in the same frame and crash with
-        // "Can only blur once per frame". Draw a simple dim overlay instead.
-        context.fill(0, 0, width, height, 0x99070B12);
-        context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xF01A222D);
-        context.fill(panelX, panelY, panelX + panelWidth, panelY + scaled(3), 0xFF58BFEA);
-        context.fill(panelX + scaled(8), panelY + scaled(38),
-                panelX + panelWidth - scaled(8), panelY + scaled(39), 0xFF526575);
+        context.fill(0, 0, width, height, 0xB8070B12);
+        context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xF018202B);
+        context.fill(panelX, panelY, panelX + panelWidth, panelY + scaled(3), 0xFF45C6B0);
+        context.fill(panelX + scaled(18), panelY + scaled(43),
+                panelX + panelWidth - scaled(18), panelY + scaled(44), 0xFF354655);
 
-        context.drawCenteredTextWithShadow(textRenderer, Text.literal("AUTO HOME SETTINGS"),
-                width / 2, panelY + scaled(13), 0xFFF4F7FA);
+        context.drawCenteredTextWithShadow(textRenderer, Text.literal("el_eswad client"),
+                width / 2, py(16), 0xFFF4F7FA);
+        context.drawCenteredTextWithShadow(textRenderer, Text.literal("AUTO HOME  /  CONTROL CENTER"),
+                width / 2, py(31), 0xFF8DA5B8);
 
-        int logX = panelX + scaled(350);
-        int logY = panelY + scaled(215);
-        int logW = scaled(312);
-        int logH = scaled(174);
-
-        context.fill(logX, logY, logX + logW, logY + logH, 0xFF0E151D);
-        context.fill(logX, logY, logX + logW, logY + scaled(2), 0xFF5ABEDC);
+        int statusX = px(310);
+        int statusY = py(260);
+        int statusW = pw(270);
+        int statusH = ph(44);
+        context.fill(statusX, statusY, statusX + statusW, statusY + statusH, 0xFF101720);
+        context.fill(statusX, statusY, statusX + statusW, statusY + scaled(2), 0xFF45C6B0);
         context.drawTextWithShadow(textRenderer,
-                Text.literal("CONSOLE  ·  HOME PRESSES: " + HomeLoopClient.homePressCount()),
-                logX + scaled(9), logY + scaled(8), 0xFF8FD9F4);
-
-        List<String> logs = HomeLoopClient.recentLogs(7);
-        int lineY = logY + scaled(30);
-        for (String line : logs) {
-            String visible = line.length() > 43 ? line.substring(0, 40) + "..." : line;
-            context.drawTextWithShadow(textRenderer, Text.literal(visible),
-                    logX + scaled(9), lineY, 0xFFD6DEE7);
-            lineY += scaled(19);
-        }
-        if (logs.isEmpty()) {
-            context.drawTextWithShadow(textRenderer, Text.literal("[Info] Home Loop ready."),
-                    logX + scaled(9), lineY, 0xFFB5C6D3);
-        }
+                Text.literal("COMMANDS SENT  " + HomeLoopClient.homePressCount()),
+                statusX + scaled(10), statusY + scaled(8), 0xFFB9E9DF);
+        String selected = (AutoHomeConfig.sendHomeCommand ? "/home " : "")
+                + (AutoHomeConfig.sendTownHomeCommand ? "/t home" : "");
+        if (selected.isBlank()) selected = "No command selected";
+        context.drawTextWithShadow(textRenderer, Text.literal("ACTIVE  " + selected),
+                statusX + scaled(10), statusY + scaled(24), 0xFF9BAFBE);
 
         super.render(context, mouseX, mouseY, delta);
     }
@@ -182,11 +210,10 @@ public final class AutoHomeSettingsScreen extends Screen {
         @Override
         protected void updateMessage() {
             double current = minimum + value * (maximum - minimum);
-            if (percent) {
-                setMessage(Text.literal(label + "  " + Math.round(current * 100.0) + "%"));
-            } else {
-                setMessage(Text.literal(label + "  " + String.format(Locale.US, "%.1f sec", current)));
-            }
+            String displayed = percent
+                    ? Math.round(current * 100.0) + "%"
+                    : String.format(Locale.US, "%.1f sec", current);
+            setMessage(Text.literal(label + "  " + displayed));
         }
 
         @Override

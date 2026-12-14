@@ -1,20 +1,29 @@
-# Home Loop — Fabric 1.21.11
+# el_eswad client — Fabric 1.21.11
 
-Single-account client mod for the Minecraft player currently active in the game window.
+Compact client-side home automation for Minecraft 1.21.11.
 
-## Features
-- `=` toggles Auto Home.
-- `F7` opens Auto Home Settings.
-- Adjustable Home cooldown, bed-click delay, menu wait, retry delay, close delay, and death delay.
-- Timing controls use 0.1-second increments.
-- Optional Home on Death with a configurable initial delay and retry.
-- Compact settings UI with adjustable GUI size.
-- Console log with a persistent total count of `/home` sends.
-- Quick commands: `/sethome home` and `/delhome home`.
-- Settings are saved in `.minecraft/config/homeloop-auto-home.properties`.
+## Controls
+- `=` toggles automation.
+- `F7` opens the compact settings panel.
 
-## Account scope
-This mod only controls the account already logged into the current Minecraft window. It has no alt-account list, background account connections, account switching, or account manager.
+## Trigger modes
+- **On death only**: starts a home sequence when the player dies.
+- **Interval**: starts a sequence immediately, then repeats after the configured interval (8 seconds by default).
+
+## Home commands
+Both commands are enabled by default:
+- `/home`
+- `/t home`
+
+When both are enabled, they are sent sequentially. The client waits for the bed-selection menu, selects a bed, closes the menu, and then sends the next enabled command.
+
+## Retry behavior
+If the menu or a bed is not found, the current command is retried after 1 second by default. Retry time, menu wait, bed-click delay, close delay, and death delay can be adjusted in F7 settings.
+
+## Settings
+Settings are stored in `.minecraft/config/el-eswad-client.properties`. Existing Home Loop settings are migrated on first launch. Automation defaults to **OFF** and **On death only**.
 
 ## Build
-Java 21, Minecraft 1.21.11, Fabric Loader and Fabric API.
+Java 21, Gradle 9.2, Minecraft 1.21.11, Fabric Loader, and Fabric API.
+
+GitHub Actions builds the JAR on every push to `main` and on manual workflow dispatch.
