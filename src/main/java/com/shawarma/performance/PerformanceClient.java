@@ -181,6 +181,7 @@ public final class PerformanceClient implements ClientModInitializer {
                 && client.world != null
                 && client.player != null;
 
+        boolean wasHidingBlocks = hideWorldBlocks;
         hideWorldBlocks = singleplayer;
         if (!singleplayer) {
             supportBlock = null;
@@ -191,6 +192,16 @@ public final class PerformanceClient implements ClientModInitializer {
         PlayerEntity player = client.player;
         BlockPos nextSupport = player.getBlockPos().down().toImmutable();
         supportBlock = nextSupport;
+
+        // Rebuild the nearby terrain once when entering singleplayer with this
+        // profile active, so already-built chunk meshes obey the new filter.
+        if (!wasHidingBlocks) {
+            lastSupportBlock = nextSupport;
+            if (client.worldRenderer != null) {
+                client.worldRenderer.reload();
+            }
+            return;
+        }
 
         if (!Objects.equals(lastSupportBlock, nextSupport)) {
             BlockPos previous = lastSupportBlock;
