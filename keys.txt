@@ -1,4 +1,4 @@
-# el_eswad client active-key SHA-256 hashes
+# Homes Client active-key SHA-256 hashes
 # Remove a hash line to revoke that access code.
 ac902b6f9938b3db655b182770dcfa7786dba0bb22703a0260275f3f7858bee8
 47aa3de5c48682e88618c418558b424d6140ba0404bf634217508276295acf17
