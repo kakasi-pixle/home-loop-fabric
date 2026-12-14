@@ -3,7 +3,7 @@
   "id": "el_eswad_performance",
   "version": "${version}",
   "name": "El Eswad Performance",
-  "description": "Always-on lightweight performance settings for Minecraft 1.21.11.",
+  "description": "Silent minimal-world view that keeps the local player, chat, and container interactions usable.",
   "authors": ["El Eswad"],
   "environment": "client",
   "entrypoints": {
@@ -11,6 +11,9 @@
       "com.shawarma.performance.PerformanceClient"
     ]
   },
+  "mixins": [
+    "el_eswad_performance.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.18.1",
     "minecraft": "1.21.11",

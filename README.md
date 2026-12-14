@@ -1,31 +1,35 @@
 # El Eswad Performance — Fabric 1.21.11
 
-Always-on performance profile. No activation screen, hotkey, or toggle.
+Always-on minimal-world mode. No activation screen or hotkey.
 
-## Gameplay stays normal
+## What you see
 
-- World, sky, blocks, fluids, entities, and block entities are rendered normally.
-- Hotbar, crosshair, player HUD, inventory, menus, and normal clicks remain available.
-- Chat is visible and usable.
-- Master audio is restored to normal volume.
-- No rendering is cancelled and no entity or armor layers are hidden.
+- Your own player model, automatically in third-person rear view.
+- Normal Minecraft HUD, hotbar, crosshair, chat, command input, inventory, and menus.
+- Block target outline remains visible, helping aim at an invisible chest/container.
 
-## Automatic performance settings
+## What is hidden
 
-- Render Distance: **1**
-- Simulation Distance option: **1**
-- Maximum frame rate: **30 FPS**
-- VSync: off
-- Clouds: off
-- Weather rendering radius: 0
-- Particles: Minimal
-- Biome blend and chunk fade: minimum
-- Mipmap levels and anisotropic filtering: minimum
-- Entity shadows and ambient occlusion: off
+- Terrain blocks and fluids.
+- Sky, clouds, weather, and particles.
+- Block entities such as chest models.
+- All other entities; only the local player model remains visible.
+- All game sounds are muted.
 
-## Notes
+The world data is not changed. Minecraft still raycasts against real blocks, so opening a chest remains possible by aiming at it and using the normal interact key. Chat and commands remain subject to the server's rules and your permissions. The mod does not grant flight, creative mode, or extra commands.
 
-The mod keeps the normal Minecraft world and input handling available. Simulation distance is a client option; multiplayer servers still control their own server-side simulation. This profile reduces local rendering detail but does not stop networking or server updates.
+## Performance profile
+
+- Render distance request and local renderer distance: 1 chunk.
+- Simulation distance option: 1 (singleplayer/local option; a multiplayer server controls its own simulation distance).
+- Frame cap: 30 FPS.
+- VSync off, clouds/weather/particles disabled.
+- Biome blend, chunk fade, mipmaps, anisotropic filtering, shadows, and ambient occlusion minimized.
+- Master audio volume: 0.
+
+## Multiplayer note
+
+Servers control server-side simulation and may override their own chunk delivery range. This mod hides world geometry locally and requests one render chunk; it does not alter server settings or stop networking.
 
 ## Build
 
