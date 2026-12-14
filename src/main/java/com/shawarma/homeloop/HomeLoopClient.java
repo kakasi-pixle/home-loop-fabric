@@ -334,10 +334,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         if (bedSlot == null) bedSlot = findBedSlot(client.player.currentScreenHandler.slots, false);
 
         if (bedSlot == null) {
-            if (bedMissingSince == 0L) bedMissingSince = now;
-            if (now - bedMissingSince >= AutoHomeConfig.retryMs()) {
-                scheduleRetry(client, "No bed was found in the selector.");
-            }
+            scheduleRetry(client, "No bed was found in the selector.");
             return;
         }
 
