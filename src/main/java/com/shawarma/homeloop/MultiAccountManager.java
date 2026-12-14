@@ -454,6 +454,8 @@ public final class MultiAccountManager {
     public void shutdown() {
         if (closed) return;
         closed = true;
+        rotationEnabled = false;
+        rotationAddress = null;
         scheduler.execute(() -> {
             for (AccountSession account : accounts.values()) {
                 stopInternal(account, "Minecraft client is closing.");
@@ -1091,6 +1093,11 @@ public final class MultiAccountManager {
                 account.connection.send(new ServerboundContainerClosePacket(account.joinContainerId));
             } catch (RuntimeException ignored) {
             }
+        }
+        if (rotationEnabled) {
+            stopInternal(account, reason);
+            scheduleRotationReplacement(account);
+            return;
         }
         account.joinState = JoinState.OFF;
         account.joinContainerId = -1;
