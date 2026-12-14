@@ -1,4 +1,5 @@
 {
   "key.homes_client.toggle": "Toggle Homes Client automation",
-  "key.homes_client.settings": "Open Homes Client settings"
+  "key.homes_client.settings": "Open Homes Client settings",
+  "key.homes_client.account_manager": "Open Homes Client Account Center"
 }
