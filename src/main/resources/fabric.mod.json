@@ -1,16 +1,19 @@
 {
   "schemaVersion": 1,
-  "id": "homes_client",
+  "id": "el_eswad_performance",
   "version": "${version}",
-  "name": "Homes Client",
-  "description": "Homes Client: compact client-side home automation with death-only or timed triggers and configurable home commands.",
-  "authors": ["Homes Client"],
+  "name": "El Eswad Performance",
+  "description": "A minimal client-side performance mode for Minecraft 1.21.11.",
+  "authors": ["El Eswad"],
   "environment": "client",
   "entrypoints": {
     "client": [
-      "com.shawarma.homeloop.HomeLoopClient"
+      "com.shawarma.performance.PerformanceClient"
     ]
   },
+  "mixins": [
+    "el_eswad_performance.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.18.1",
     "minecraft": "1.21.11",

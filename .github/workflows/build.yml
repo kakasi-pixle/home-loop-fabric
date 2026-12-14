@@ -1,8 +1,10 @@
-name: Build Homes Client
+name: Build El Eswad Performance
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+      - performance-client
   workflow_dispatch:
 
 jobs:
@@ -25,6 +27,6 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: homes-client-1.21.11-1.14.0
-          path: build/libs/*-1.14.0.jar
+          name: el-eswad-performance-1.21.11-1.0.0
+          path: build/libs/*-1.0.0.jar
           if-no-files-found: error
