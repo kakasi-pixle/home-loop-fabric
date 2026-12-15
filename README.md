@@ -7,7 +7,7 @@ Compact client-side home automation for Minecraft 1.21.11.
 - `F7` opens the compact settings panel.
 
 ## Trigger modes
-- **On death only**: starts a home sequence when the player dies.
+- **On death only**: records the death screen/dead-player state and starts the sequence once a usable player connection is available. The death trigger is kept pending instead of being lost during a death/respawn transition.
 - **Interval**: starts a sequence immediately, then repeats after the configured interval (8 seconds by default).
 
 ## Separate command behavior

@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
@@ -42,6 +43,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     private static boolean enabled;
     private static boolean wasDead;
     private static boolean deathTriggeredThisLife;
+    private static boolean pendingDeathTrigger;
     private static long deathNextAttemptAt;
     private static boolean sequenceFromDeath;
     private static boolean retryNoticeShown;
@@ -75,14 +77,17 @@ public final class HomeLoopClient implements ClientModInitializer {
             while (toggleKey.wasPressed()) toggleAutomation(client);
             while (settingsKey.wasPressed()) openSettings(client);
 
-            if (client.player == null || client.world == null) return;
-
             long now = System.currentTimeMillis();
-            boolean dead = client.player.isDead() || client.player.getHealth() <= 0.0F;
+            boolean deathScreenOpen = client.currentScreen instanceof DeathScreen;
+            boolean playerDead = client.player != null
+                    && (client.player.isDead() || client.player.getHealth() <= 0.0F);
+            boolean dead = deathScreenOpen || playerDead;
 
+            // Record death even while the player/world reference is temporarily unavailable.
             if (dead && !wasDead) {
                 wasDead = true;
                 deathTriggeredThisLife = false;
+                pendingDeathTrigger = true;
                 deathNextAttemptAt = now + AutoHomeConfig.deathDelayMs();
                 addLog("[Info] Death detected; trigger delay "
                         + AutoHomeConfig.deathDelaySeconds + "s.");
@@ -93,12 +98,19 @@ public final class HomeLoopClient implements ClientModInitializer {
                 addLog("[Info] Player respawned.");
             }
 
-            if (enabled && !AutoHomeConfig.intervalModeEnabled && wasDead
+            // Do not consume the death event until a usable player connection exists.
+            // This avoids losing the trigger when sendChatCommand cannot run on the death transition tick.
+            if (enabled && !AutoHomeConfig.intervalModeEnabled && pendingDeathTrigger
                     && !deathTriggeredThisLife && state == CycleState.IDLE
-                    && now >= deathNextAttemptAt) {
-                deathTriggeredThisLife = true;
-                startSequence(client, true, true);
+                    && now >= deathNextAttemptAt && client.player != null && client.world != null
+                    && client.player.networkHandler != null) {
+                if (startSequence(client, true, true)) {
+                    deathTriggeredThisLife = true;
+                    pendingDeathTrigger = false;
+                }
             }
+
+            if (client.player == null || client.world == null) return;
 
             if (enabled && AutoHomeConfig.intervalModeEnabled && state == CycleState.IDLE
                     && now >= nextCycleAt) {
@@ -122,6 +134,7 @@ public final class HomeLoopClient implements ClientModInitializer {
 
         if (!value) {
             clearSequence();
+            wasDead = false;
             addLog("[Info] Automation disabled.");
             message(client, "Automation stopped.");
             return;
@@ -135,16 +148,26 @@ public final class HomeLoopClient implements ClientModInitializer {
             }
         } else {
             message(client, "Enabled. Waiting for your next death.");
-            if (client != null && client.player != null
-                    && (client.player.isDead() || client.player.getHealth() <= 0.0F)) {
+            if (client != null && (client.currentScreen instanceof DeathScreen
+                    || (client.player != null
+                    && (client.player.isDead() || client.player.getHealth() <= 0.0F)))) {
                 wasDead = false;
                 deathTriggeredThisLife = false;
+                pendingDeathTrigger = false;
             }
         }
     }
 
     static void onTriggerModeChanged(MinecraftClient client) {
         nextCycleAt = AutoHomeConfig.intervalModeEnabled ? 0L : Long.MAX_VALUE;
+        pendingDeathTrigger = false;
+        if (!AutoHomeConfig.intervalModeEnabled && client != null
+                && (client.currentScreen instanceof DeathScreen
+                || (client.player != null
+                && (client.player.isDead() || client.player.getHealth() <= 0.0F)))) {
+            wasDead = false;
+            deathTriggeredThisLife = false;
+        }
         AutoHomeConfig.save();
         addLog("[Info] Trigger mode: " + (AutoHomeConfig.intervalModeEnabled ? "INTERVAL" : "DEATH ONLY"));
         message(client, AutoHomeConfig.intervalModeEnabled
@@ -195,9 +218,10 @@ public final class HomeLoopClient implements ClientModInitializer {
         setAutoHomeEnabled(client, !enabled);
     }
 
-    private static void startSequence(MinecraftClient client, boolean fromDeath, boolean announce) {
-        if (!enabled || client == null || client.player == null || client.player.networkHandler == null) {
-            return;
+    private static boolean startSequence(MinecraftClient client, boolean fromDeath, boolean announce) {
+        if (!enabled || client == null || client.player == null || client.world == null
+                || client.player.networkHandler == null) {
+            return false;
         }
 
         List<String> commands = new ArrayList<>(2);
@@ -209,7 +233,7 @@ public final class HomeLoopClient implements ClientModInitializer {
             addLog("[Warn] No home commands are enabled.");
             if (announce) message(client, "Enable /home or /t home in settings.");
             nextCycleAt = System.currentTimeMillis() + AutoHomeConfig.repeatIntervalMs();
-            return;
+            return true;
         }
 
         activeCommands = List.copyOf(commands);
@@ -224,6 +248,7 @@ public final class HomeLoopClient implements ClientModInitializer {
         addLog("[Info] Started " + (fromDeath ? "death" : "interval") + " home sequence ("
                 + activeCommands.size() + " command(s)).");
         sendCurrentCommand(client, announce);
+        return true;
     }
 
     private static void sendCurrentCommand(MinecraftClient client, boolean announce) {
@@ -439,6 +464,8 @@ public final class HomeLoopClient implements ClientModInitializer {
         bedMissingSince = 0L;
         sequenceFromDeath = false;
         retryNoticeShown = false;
+        pendingDeathTrigger = false;
+        deathTriggeredThisLife = false;
         nextCycleAt = Long.MAX_VALUE;
     }
 
