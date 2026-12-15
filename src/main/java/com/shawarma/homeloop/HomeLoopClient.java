@@ -239,14 +239,24 @@ public final class HomeLoopClient implements ClientModInitializer {
             AutoHomeConfig.homePressCount++;
             AutoHomeConfig.save();
 
+            addLog("[Stat] Sent /" + command + " · total " + AutoHomeConfig.homePressCount);
+
+            // /t home does not open a bed selector. Complete this command directly
+            // and let the configured repeat interval control the next cycle.
+            if (command.equalsIgnoreCase("t home")) {
+                addLog("[Info] /t home sent without waiting for a bed selector.");
+                if (announce) message(client, "Sent /t home. Waiting for the next interval...");
+                completeCurrentCommand(System.currentTimeMillis());
+                return;
+            }
+
+            // Only /home waits for the selector, clicks a bed, and closes the menu.
             state = CycleState.WAITING_FOR_MENU;
             waitingStartedAt = System.currentTimeMillis();
             bedMissingSince = 0L;
             pendingBedSlot = -1;
             retryNoticeShown = false;
-
-            addLog("[Stat] Sent /" + command + " · total " + AutoHomeConfig.homePressCount);
-            if (announce) message(client, "Sent /" + command + ". Looking for a bed...");
+            if (announce) message(client, "Sent /home. Looking for a bed...");
         } catch (RuntimeException exception) {
             addLog("[Error] /" + command + " · " + exception.getMessage());
             scheduleRetry(client, "Command send failed.");
@@ -378,12 +388,16 @@ public final class HomeLoopClient implements ClientModInitializer {
             client.player.closeHandledScreen();
         }
 
+        completeCurrentCommand(now);
+    }
+
+    private static void completeCurrentCommand(long now) {
         if (commandIndex + 1 < activeCommands.size()) {
             commandIndex++;
             advanceCommandOnRetryTimeout = false;
             state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
             stateDeadline = now + NEXT_COMMAND_DELAY_MS;
-            addLog("[Info] First command completed; moving to /" + activeCommands.get(commandIndex) + ".");
+            addLog("[Info] Command completed; moving to /" + activeCommands.get(commandIndex) + ".");
             return;
         }
 
