@@ -55,9 +55,11 @@ public final class AutoHomeConfig {
             autoTpAcceptEnabled = Boolean.parseBoolean(properties.getProperty("autoTpAcceptEnabled", "false"));
             tpaPlayerName = properties.getProperty("tpaPlayerName", "").trim();
 
+            int settingsSchemaVersion = readInt(properties, "settingsSchemaVersion", 1);
             repeatIntervalSeconds = clamp(readDouble(properties, "repeatIntervalSeconds", 7.0), 1.0, 120.0);
-            // Previous releases used 8s as the untouched default. Move that default to 7s.
-            if (Math.abs(repeatIntervalSeconds - 8.0) < 0.0001) repeatIntervalSeconds = 7.0;
+            // Upgrade the old untouched 8s default once, while preserving future user-selected values.
+            if (settingsSchemaVersion < 2
+                    && Math.abs(repeatIntervalSeconds - 8.0) < 0.0001) repeatIntervalSeconds = 7.0;
             tpAcceptIntervalSeconds = clamp(readDouble(properties, "tpAcceptIntervalSeconds", 1.0), 0.5, 60.0);
             tpaDelaySeconds = clamp(readDouble(properties, "tpaDelaySeconds", 0.2), 0.0, 5.0);
             retrySeconds = clamp(readDouble(properties, "retrySeconds", 1.0), 0.1, 5.0);
@@ -76,6 +78,7 @@ public final class AutoHomeConfig {
         if (configFile == null) return;
 
         Properties properties = new Properties();
+        properties.setProperty("settingsSchemaVersion", "2");
         properties.setProperty("guiScale", Double.toString(guiScale));
         properties.setProperty("autoHomeEnabled", Boolean.toString(autoHomeEnabled));
         properties.setProperty("intervalModeEnabled", Boolean.toString(intervalModeEnabled));
@@ -120,6 +123,14 @@ public final class AutoHomeConfig {
     private static double readDouble(Properties properties, String key, double fallback) {
         try {
             return Double.parseDouble(properties.getProperty(key, Double.toString(fallback)));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static int readInt(Properties properties, String key, int fallback) {
+        try {
+            return Integer.parseInt(properties.getProperty(key, Integer.toString(fallback)));
         } catch (NumberFormatException ignored) {
             return fallback;
         }
