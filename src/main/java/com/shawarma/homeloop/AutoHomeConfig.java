@@ -15,8 +15,13 @@ public final class AutoHomeConfig {
     public static volatile boolean intervalModeEnabled = false;
     public static volatile boolean sendHomeCommand = true;
     public static volatile boolean sendTownHomeCommand = true;
+    public static volatile boolean sendTpaCommand = false;
+    public static volatile boolean autoTpAcceptEnabled = false;
+    public static volatile String tpaPlayerName = "";
 
-    public static volatile double repeatIntervalSeconds = 8.0;
+    public static volatile double repeatIntervalSeconds = 7.0;
+    public static volatile double tpAcceptIntervalSeconds = 1.0;
+    public static volatile double tpaDelaySeconds = 0.2;
     public static volatile double retrySeconds = 1.0;
     public static volatile double waitSeconds = 0.3;
     public static volatile double bedClickSeconds = 0.2;
@@ -46,22 +51,22 @@ public final class AutoHomeConfig {
             intervalModeEnabled = Boolean.parseBoolean(properties.getProperty("intervalModeEnabled", "false"));
             sendHomeCommand = Boolean.parseBoolean(properties.getProperty("sendHomeCommand", "true"));
             sendTownHomeCommand = Boolean.parseBoolean(properties.getProperty("sendTownHomeCommand", "true"));
+            sendTpaCommand = Boolean.parseBoolean(properties.getProperty("sendTpaCommand", "false"));
+            autoTpAcceptEnabled = Boolean.parseBoolean(properties.getProperty("autoTpAcceptEnabled", "false"));
+            tpaPlayerName = properties.getProperty("tpaPlayerName", "").trim();
 
-            // New timing defaults intentionally replace the old 1.1s cycle / 3s retry.
-            repeatIntervalSeconds = clamp(readDouble(properties, "repeatIntervalSeconds", 8.0), 1.0, 120.0);
+            repeatIntervalSeconds = clamp(readDouble(properties, "repeatIntervalSeconds", 7.0), 1.0, 120.0);
+            // Previous releases used 8s as the untouched default. Move that default to 7s.
+            if (Math.abs(repeatIntervalSeconds - 8.0) < 0.0001) repeatIntervalSeconds = 7.0;
+            tpAcceptIntervalSeconds = clamp(readDouble(properties, "tpAcceptIntervalSeconds", 1.0), 0.5, 60.0);
+            tpaDelaySeconds = clamp(readDouble(properties, "tpaDelaySeconds", 0.2), 0.0, 5.0);
             retrySeconds = clamp(readDouble(properties, "retrySeconds", 1.0), 0.1, 5.0);
             waitSeconds = clamp(readDouble(properties, "waitSeconds", 0.3), 0.1, 5.0);
             bedClickSeconds = clamp(readDouble(properties, "bedClickSeconds", 0.2), 0.0, 2.0);
             closeSeconds = clamp(readDouble(properties, "closeSeconds", 0.3), 0.0, 2.0);
             deathDelaySeconds = clamp(readDouble(properties, "deathDelaySeconds", 0.0), 0.0, 10.0);
             homePressCount = Math.max(0L, readLong(properties, "homePressCount", 0L));
-
-            // Migrate old settings without carrying forward the old 3-second retry.
-            if (!Files.exists(currentFile)) {
-                retrySeconds = 1.0;
-                repeatIntervalSeconds = 8.0;
-                save();
-            }
+            save();
         } catch (IOException exception) {
             System.err.println("[el_eswad client] Could not load settings: " + exception.getMessage());
         }
@@ -76,7 +81,12 @@ public final class AutoHomeConfig {
         properties.setProperty("intervalModeEnabled", Boolean.toString(intervalModeEnabled));
         properties.setProperty("sendHomeCommand", Boolean.toString(sendHomeCommand));
         properties.setProperty("sendTownHomeCommand", Boolean.toString(sendTownHomeCommand));
+        properties.setProperty("sendTpaCommand", Boolean.toString(sendTpaCommand));
+        properties.setProperty("autoTpAcceptEnabled", Boolean.toString(autoTpAcceptEnabled));
+        properties.setProperty("tpaPlayerName", tpaPlayerName == null ? "" : tpaPlayerName.trim());
         properties.setProperty("repeatIntervalSeconds", Double.toString(repeatIntervalSeconds));
+        properties.setProperty("tpAcceptIntervalSeconds", Double.toString(tpAcceptIntervalSeconds));
+        properties.setProperty("tpaDelaySeconds", Double.toString(tpaDelaySeconds));
         properties.setProperty("retrySeconds", Double.toString(retrySeconds));
         properties.setProperty("waitSeconds", Double.toString(waitSeconds));
         properties.setProperty("bedClickSeconds", Double.toString(bedClickSeconds));
@@ -94,29 +104,14 @@ public final class AutoHomeConfig {
         }
     }
 
-    public static long repeatIntervalMs() {
-        return toMillis(repeatIntervalSeconds);
-    }
-
-    public static long retryMs() {
-        return toMillis(retrySeconds);
-    }
-
-    public static long waitMs() {
-        return toMillis(waitSeconds);
-    }
-
-    public static long bedClickMs() {
-        return toMillis(bedClickSeconds);
-    }
-
-    public static long closeMs() {
-        return toMillis(closeSeconds);
-    }
-
-    public static long deathDelayMs() {
-        return toMillis(deathDelaySeconds);
-    }
+    public static long repeatIntervalMs() { return toMillis(repeatIntervalSeconds); }
+    public static long tpAcceptIntervalMs() { return toMillis(tpAcceptIntervalSeconds); }
+    public static long tpaDelayMs() { return toMillis(tpaDelaySeconds); }
+    public static long retryMs() { return toMillis(retrySeconds); }
+    public static long waitMs() { return toMillis(waitSeconds); }
+    public static long bedClickMs() { return toMillis(bedClickSeconds); }
+    public static long closeMs() { return toMillis(closeSeconds); }
+    public static long deathDelayMs() { return toMillis(deathDelaySeconds); }
 
     private static long toMillis(double seconds) {
         return Math.max(0L, Math.round(seconds * 1000.0));

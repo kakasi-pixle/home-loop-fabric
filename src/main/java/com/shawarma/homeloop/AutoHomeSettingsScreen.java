@@ -4,9 +4,9 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.function.DoubleConsumer;
 
@@ -18,6 +18,7 @@ public final class AutoHomeSettingsScreen extends Screen {
     private int panelWidth;
     private int panelHeight;
     private double scale;
+    private TextFieldWidget tpaNameField;
 
     public AutoHomeSettingsScreen(Screen parent) {
         super(Text.literal("el_eswad client"));
@@ -26,62 +27,88 @@ public final class AutoHomeSettingsScreen extends Screen {
 
     @Override
     protected void init() {
-        double fitWidth = Math.max(0.35, (width - 16.0) / 600.0);
-        double fitHeight = Math.max(0.35, (height - 16.0) / 390.0);
+        double fitWidth = Math.max(0.35, (width - 16.0) / 640.0);
+        double fitHeight = Math.max(0.35, (height - 16.0) / 440.0);
         scale = Math.min(AutoHomeConfig.guiScale, Math.min(fitWidth, fitHeight));
-        panelWidth = (int) Math.round(600 * scale);
-        panelHeight = (int) Math.round(390 * scale);
+        panelWidth = (int) Math.round(640 * scale);
+        panelHeight = (int) Math.round(440 * scale);
         panelX = Math.max(8, (width - panelWidth) / 2);
         panelY = Math.max(8, (height - panelHeight) / 2);
 
         addDrawableChild(ButtonWidget.builder(automationLabel(), button -> {
             HomeLoopClient.setAutoHomeEnabled(client, !AutoHomeConfig.autoHomeEnabled);
             button.setMessage(automationLabel());
-        }).dimensions(px(20), py(54), pw(270), ph(27)).build());
+        }).dimensions(px(20), py(50), pw(290), ph(26)).build());
 
         addDrawableChild(ButtonWidget.builder(modeLabel(), button -> {
             AutoHomeConfig.intervalModeEnabled = !AutoHomeConfig.intervalModeEnabled;
             HomeLoopClient.onTriggerModeChanged(client);
             button.setMessage(modeLabel());
-        }).dimensions(px(310), py(54), pw(270), ph(27)).build());
+        }).dimensions(px(330), py(50), pw(290), ph(26)).build());
 
         addDrawableChild(ButtonWidget.builder(homeCommandLabel(), button -> {
             AutoHomeConfig.sendHomeCommand = !AutoHomeConfig.sendHomeCommand;
             AutoHomeConfig.save();
             button.setMessage(homeCommandLabel());
-            HomeLoopClient.addLog("[Info] /home command " + (AutoHomeConfig.sendHomeCommand ? "enabled." : "disabled."));
-        }).dimensions(px(20), py(88), pw(270), ph(25)).build());
+        }).dimensions(px(20), py(82), pw(290), ph(25)).build());
 
         addDrawableChild(ButtonWidget.builder(townCommandLabel(), button -> {
             AutoHomeConfig.sendTownHomeCommand = !AutoHomeConfig.sendTownHomeCommand;
             AutoHomeConfig.save();
             button.setMessage(townCommandLabel());
-            HomeLoopClient.addLog("[Info] /t home command " + (AutoHomeConfig.sendTownHomeCommand ? "enabled." : "disabled."));
-        }).dimensions(px(310), py(88), pw(270), ph(25)).build());
+        }).dimensions(px(330), py(82), pw(290), ph(25)).build());
 
-        addSecondsSlider(20, 128, 270, "REPEAT INTERVAL", AutoHomeConfig.repeatIntervalSeconds, 1.0, 120.0,
+        addDrawableChild(ButtonWidget.builder(tpaCommandLabel(), button -> {
+            AutoHomeConfig.sendTpaCommand = !AutoHomeConfig.sendTpaCommand;
+            AutoHomeConfig.save();
+            button.setMessage(tpaCommandLabel());
+        }).dimensions(px(20), py(112), pw(290), ph(25)).build());
+
+        addDrawableChild(ButtonWidget.builder(tpAcceptLabel(), button -> {
+            AutoHomeConfig.autoTpAcceptEnabled = !AutoHomeConfig.autoTpAcceptEnabled;
+            HomeLoopClient.onTpAcceptToggleChanged();
+            AutoHomeConfig.save();
+            button.setMessage(tpAcceptLabel());
+        }).dimensions(px(330), py(112), pw(290), ph(25)).build());
+
+        tpaNameField = new TextFieldWidget(textRenderer, px(20), py(150), pw(600), ph(23),
+                Text.literal("TPA player name"));
+        tpaNameField.setMaxLength(16);
+        tpaNameField.setPlaceholder(Text.literal("Enter player name (e.g. el_eswad)"));
+        tpaNameField.setText(AutoHomeConfig.tpaPlayerName);
+        tpaNameField.setChangedListener(value -> {
+            AutoHomeConfig.tpaPlayerName = value.trim();
+            AutoHomeConfig.save();
+        });
+        addDrawableChild(tpaNameField);
+
+        addSecondsSlider(20, 184, 290, "REPEAT CYCLE", AutoHomeConfig.repeatIntervalSeconds, 1.0, 120.0,
                 value -> AutoHomeConfig.repeatIntervalSeconds = value);
-        addSecondsSlider(310, 128, 270, "RETRY IF NO BED", AutoHomeConfig.retrySeconds, 0.1, 5.0,
+        addSecondsSlider(330, 184, 290, "TPACCEPT EVERY", AutoHomeConfig.tpAcceptIntervalSeconds, 0.5, 60.0,
+                value -> AutoHomeConfig.tpAcceptIntervalSeconds = value);
+        addSecondsSlider(20, 220, 290, "TPA SEND DELAY", AutoHomeConfig.tpaDelaySeconds, 0.0, 5.0,
+                value -> AutoHomeConfig.tpaDelaySeconds = value);
+        addSecondsSlider(330, 220, 290, "RETRY IF NO BED", AutoHomeConfig.retrySeconds, 0.1, 5.0,
                 value -> AutoHomeConfig.retrySeconds = value);
-        addSecondsSlider(20, 170, 270, "MENU WAIT", AutoHomeConfig.waitSeconds, 0.1, 5.0,
+        addSecondsSlider(20, 256, 290, "MENU WAIT", AutoHomeConfig.waitSeconds, 0.1, 5.0,
                 value -> AutoHomeConfig.waitSeconds = value);
-        addSecondsSlider(310, 170, 270, "BED CLICK DELAY", AutoHomeConfig.bedClickSeconds, 0.0, 2.0,
+        addSecondsSlider(330, 256, 290, "BED CLICK DELAY", AutoHomeConfig.bedClickSeconds, 0.0, 2.0,
                 value -> AutoHomeConfig.bedClickSeconds = value);
-        addSecondsSlider(20, 212, 270, "MENU CLOSE DELAY", AutoHomeConfig.closeSeconds, 0.0, 2.0,
+        addSecondsSlider(20, 292, 290, "MENU CLOSE DELAY", AutoHomeConfig.closeSeconds, 0.0, 2.0,
                 value -> AutoHomeConfig.closeSeconds = value);
-        addSecondsSlider(310, 212, 270, "DEATH DELAY", AutoHomeConfig.deathDelaySeconds, 0.0, 10.0,
+        addSecondsSlider(330, 292, 290, "DEATH DELAY", AutoHomeConfig.deathDelaySeconds, 0.0, 10.0,
                 value -> AutoHomeConfig.deathDelaySeconds = value);
 
         addDrawableChild(ButtonWidget.builder(Text.literal("SET HOME"), button -> {
             HomeLoopClient.sendPlayerCommand(client, "sethome home");
-        }).dimensions(px(20), py(272), pw(125), ph(22)).build());
+        }).dimensions(px(20), py(330), pw(130), ph(24)).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("DELETE HOME"), button -> {
             HomeLoopClient.sendPlayerCommand(client, "delhome home");
-        }).dimensions(px(155), py(272), pw(135), ph(22)).build());
+        }).dimensions(px(160), py(330), pw(150), ph(24)).build());
 
         addDrawableChild(new DecimalSlider(
-                px(20), py(320), pw(270), ph(22),
+                px(20), py(374), pw(290), ph(23),
                 "GUI SCALE", AutoHomeConfig.guiScale, 0.65, 1.00,
                 value -> AutoHomeConfig.guiScale = value, true
         ));
@@ -90,12 +117,12 @@ public final class AutoHomeSettingsScreen extends Screen {
             AutoHomeConfig.save();
             HomeLoopClient.addLog("[Info] Settings saved.");
             client.setScreen(new AutoHomeSettingsScreen(parent));
-        }).dimensions(px(310), py(319), pw(125), ph(25)).build());
+        }).dimensions(px(330), py(372), pw(130), ph(26)).build());
 
         addDrawableChild(ButtonWidget.builder(Text.literal("CLOSE"), button -> {
             AutoHomeConfig.save();
             client.setScreen(parent);
-        }).dimensions(px(445), py(319), pw(135), ph(25)).build());
+        }).dimensions(px(480), py(372), pw(140), ph(26)).build());
     }
 
     private void addSecondsSlider(
@@ -109,7 +136,7 @@ public final class AutoHomeSettingsScreen extends Screen {
     }
 
     private Text automationLabel() {
-        return Text.literal("AUTO HOME  ·  " + (AutoHomeConfig.autoHomeEnabled ? "ON" : "OFF"));
+        return Text.literal("AUTO  ·  " + (AutoHomeConfig.autoHomeEnabled ? "ON" : "OFF"));
     }
 
     private Text modeLabel() {
@@ -126,25 +153,22 @@ public final class AutoHomeSettingsScreen extends Screen {
         return Text.literal("/t home  ·  " + (AutoHomeConfig.sendTownHomeCommand ? "ON" : "OFF"));
     }
 
+    private Text tpaCommandLabel() {
+        return Text.literal("/tpa  ·  " + (AutoHomeConfig.sendTpaCommand ? "ON" : "OFF"));
+    }
+
+    private Text tpAcceptLabel() {
+        return Text.literal("/tpaccept  ·  " + (AutoHomeConfig.autoTpAcceptEnabled ? "ON" : "OFF"));
+    }
+
     private static String format(double value) {
         return String.format(Locale.US, "%.1f", value);
     }
 
-    private int px(int value) {
-        return panelX + scaled(value);
-    }
-
-    private int py(int value) {
-        return panelY + scaled(value);
-    }
-
-    private int pw(int value) {
-        return scaled(value);
-    }
-
-    private int ph(int value) {
-        return Math.max(14, scaled(value));
-    }
+    private int px(int value) { return panelX + scaled(value); }
+    private int py(int value) { return panelY + scaled(value); }
+    private int pw(int value) { return scaled(value); }
+    private int ph(int value) { return Math.max(14, scaled(value)); }
 
     private int scaled(int value) {
         return Math.max(10, (int) Math.round(value * scale));
@@ -159,26 +183,34 @@ public final class AutoHomeSettingsScreen extends Screen {
                 panelX + panelWidth - scaled(18), panelY + scaled(44), 0xFF354655);
 
         context.drawCenteredTextWithShadow(textRenderer, Text.literal("el_eswad client"),
-                width / 2, py(16), 0xFFF4F7FA);
-        context.drawCenteredTextWithShadow(textRenderer, Text.literal("AUTO HOME  /  CONTROL CENTER"),
-                width / 2, py(31), 0xFF8DA5B8);
+                width / 2, py(14), 0xFFF4F7FA);
+        context.drawCenteredTextWithShadow(textRenderer, Text.literal("HOME  ·  TPA  ·  TPACCEPT CONTROL"),
+                width / 2, py(29), 0xFF8DA5B8);
+        context.drawTextWithShadow(textRenderer, Text.literal("TPA PLAYER NAME"),
+                px(20), py(139), 0xFFB9E9DF);
 
-        int statusX = px(310);
-        int statusY = py(260);
-        int statusW = pw(270);
-        int statusH = ph(44);
+        int statusX = px(330);
+        int statusY = py(330);
+        int statusW = pw(290);
+        int statusH = ph(30);
         context.fill(statusX, statusY, statusX + statusW, statusY + statusH, 0xFF101720);
-        context.fill(statusX, statusY, statusX + statusW, statusY + scaled(2), 0xFF45C6B0);
+        String selected = (AutoHomeConfig.sendHomeCommand ? "/home  " : "")
+                + (AutoHomeConfig.sendTownHomeCommand ? "/t home  " : "")
+                + (AutoHomeConfig.sendTpaCommand ? "/tpa " + safeDisplayName() + "  " : "");
+        if (selected.isBlank()) selected = "No cycle command selected";
+        context.drawTextWithShadow(textRenderer, Text.literal("CYCLE  " + selected),
+                statusX + scaled(8), statusY + scaled(9), 0xFFB9E9DF);
         context.drawTextWithShadow(textRenderer,
-                Text.literal("COMMANDS SENT  " + HomeLoopClient.homePressCount()),
-                statusX + scaled(10), statusY + scaled(8), 0xFFB9E9DF);
-        String selected = (AutoHomeConfig.sendHomeCommand ? "/home " : "")
-                + (AutoHomeConfig.sendTownHomeCommand ? "/t home" : "");
-        if (selected.isBlank()) selected = "No command selected";
-        context.drawTextWithShadow(textRenderer, Text.literal("ACTIVE  " + selected),
-                statusX + scaled(10), statusY + scaled(24), 0xFF9BAFBE);
+                Text.literal("TPACCEPT  " + (AutoHomeConfig.autoTpAcceptEnabled
+                        ? format(AutoHomeConfig.tpAcceptIntervalSeconds) + "s loop" : "OFF")),
+                px(330), py(410), 0xFF9BAFBE);
 
         super.render(context, mouseX, mouseY, delta);
+    }
+
+    private static String safeDisplayName() {
+        String name = AutoHomeConfig.tpaPlayerName == null ? "" : AutoHomeConfig.tpaPlayerName.trim();
+        return name.isEmpty() ? "(name missing)" : name;
     }
 
     @Override

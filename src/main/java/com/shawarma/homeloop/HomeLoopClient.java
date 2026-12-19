@@ -53,6 +53,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     private static long waitingStartedAt;
     private static long bedMissingSince;
     private static long nextCycleAt;
+    private static long nextTpAcceptAt;
 
     private static int pendingBedSlot = -1;
     private static int commandIndex;
@@ -111,6 +112,15 @@ public final class HomeLoopClient implements ClientModInitializer {
             }
 
             if (client.player == null || client.world == null) return;
+
+            // /tpaccept runs on its own timer and can be enabled independently
+            // from the home/death automation master switch.
+            if (!AutoHomeConfig.autoTpAcceptEnabled) {
+                nextTpAcceptAt = 0L;
+            } else if (now >= nextTpAcceptAt) {
+                sendTimedCommand(client, "tpaccept");
+                nextTpAcceptAt = now + AutoHomeConfig.tpAcceptIntervalMs();
+            }
 
             if (enabled && AutoHomeConfig.intervalModeEnabled && state == CycleState.IDLE
                     && now >= nextCycleAt) {
@@ -175,6 +185,22 @@ public final class HomeLoopClient implements ClientModInitializer {
                 : "Death-only mode selected.");
     }
 
+    static void onTpAcceptToggleChanged() {
+        nextTpAcceptAt = 0L;
+    }
+
+    private static void sendTimedCommand(MinecraftClient client, String command) {
+        if (client == null || client.player == null || client.player.networkHandler == null) return;
+        try {
+            client.player.networkHandler.sendChatCommand(command);
+            AutoHomeConfig.homePressCount++;
+            AutoHomeConfig.save();
+            addLog("[Auto] Sent /" + command + " · total " + AutoHomeConfig.homePressCount);
+        } catch (RuntimeException exception) {
+            addLog("[Error] /" + command + " · " + exception.getMessage());
+        }
+    }
+
     static void sendPlayerCommand(MinecraftClient client, String command) {
         if (client == null || client.player == null || client.player.networkHandler == null) {
             addLog("[Warn] Command not sent: player is not connected.");
@@ -224,14 +250,21 @@ public final class HomeLoopClient implements ClientModInitializer {
             return false;
         }
 
-        List<String> commands = new ArrayList<>(2);
+        List<String> commands = new ArrayList<>(3);
         if (AutoHomeConfig.sendHomeCommand) commands.add("home");
         if (AutoHomeConfig.sendTownHomeCommand) commands.add("t home");
 
+        String tpaName = validTpaPlayerName();
+        if (AutoHomeConfig.sendTpaCommand && !tpaName.isEmpty()) {
+            commands.add("tpa " + tpaName);
+        } else if (AutoHomeConfig.sendTpaCommand && announce) {
+            message(client, "Enter a valid player name for /tpa in F7 settings.");
+        }
+
         if (commands.isEmpty()) {
             state = CycleState.IDLE;
-            addLog("[Warn] No home commands are enabled.");
-            if (announce) message(client, "Enable /home or /t home in settings.");
+            addLog("[Warn] No home or /tpa commands are ready.");
+            if (announce) message(client, "Enable /home, /t home, or enter a /tpa player name.");
             nextCycleAt = System.currentTimeMillis() + AutoHomeConfig.repeatIntervalMs();
             return true;
         }
@@ -245,9 +278,15 @@ public final class HomeLoopClient implements ClientModInitializer {
         bedMissingSince = 0L;
         pendingBedSlot = -1;
 
-        addLog("[Info] Started " + (fromDeath ? "death" : "interval") + " home sequence ("
+        addLog("[Info] Started " + (fromDeath ? "death" : "interval") + " command sequence ("
                 + activeCommands.size() + " command(s)).");
-        sendCurrentCommand(client, announce);
+        long firstDelay = commandDelayMs(activeCommands.get(0));
+        if (firstDelay > 0L) {
+            state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
+            stateDeadline = System.currentTimeMillis() + firstDelay;
+        } else {
+            sendCurrentCommand(client, announce);
+        }
         return true;
     }
 
@@ -266,16 +305,15 @@ public final class HomeLoopClient implements ClientModInitializer {
 
             addLog("[Stat] Sent /" + command + " · total " + AutoHomeConfig.homePressCount);
 
-            // /t home does not open a bed selector. Complete this command directly
-            // and let the configured repeat interval control the next cycle.
-            if (command.equalsIgnoreCase("t home")) {
-                addLog("[Info] /t home sent without waiting for a bed selector.");
-                if (announce) message(client, "Sent /t home. Waiting for the next interval...");
+            // /t home and /tpa are direct commands; only /home opens the bed selector.
+            if (command.equalsIgnoreCase("t home") || command.startsWith("tpa ")) {
+                addLog("[Info] /" + command + " sent directly without waiting for a menu.");
+                if (announce) message(client, "Sent /" + command + ".");
                 completeCurrentCommand(System.currentTimeMillis());
                 return;
             }
 
-            // Only /home waits for the selector, clicks a bed, and closes the menu.
+            // /home waits for the selector, clicks a bed, and closes the menu.
             state = CycleState.WAITING_FOR_MENU;
             waitingStartedAt = System.currentTimeMillis();
             bedMissingSince = 0L;
@@ -286,6 +324,17 @@ public final class HomeLoopClient implements ClientModInitializer {
             addLog("[Error] /" + command + " · " + exception.getMessage());
             scheduleRetry(client, "Command send failed.");
         }
+    }
+
+    private static String validTpaPlayerName() {
+        String name = AutoHomeConfig.tpaPlayerName == null
+                ? "" : AutoHomeConfig.tpaPlayerName.trim();
+        return name.matches("[A-Za-z0-9_]{1,16}") ? name : "";
+    }
+
+    private static long commandDelayMs(String command) {
+        if (command.startsWith("tpa ")) return AutoHomeConfig.tpaDelayMs();
+        return NEXT_COMMAND_DELAY_MS;
     }
 
     private static void advanceAfterNoMenuOrRetry(MinecraftClient client, long now) {
@@ -421,8 +470,10 @@ public final class HomeLoopClient implements ClientModInitializer {
             commandIndex++;
             advanceCommandOnRetryTimeout = false;
             state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
-            stateDeadline = now + NEXT_COMMAND_DELAY_MS;
-            addLog("[Info] Command completed; moving to /" + activeCommands.get(commandIndex) + ".");
+            long delay = commandDelayMs(activeCommands.get(commandIndex));
+            stateDeadline = now + delay;
+            addLog("[Info] Command completed; moving to /" + activeCommands.get(commandIndex)
+                    + " after " + delay + "ms.");
             return;
         }
 
