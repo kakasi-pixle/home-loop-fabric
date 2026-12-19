@@ -96,11 +96,11 @@ public final class HomeLoopClient implements ClientModInitializer {
             } else if (!dead && wasDead) {
                 wasDead = false;
                 deathTriggeredThisLife = false;
-                deathNextAttemptAt = 0L;
-                // Keep an eligible death event if its configured delay has not elapsed yet,
-                // but discard events recorded while automation was off or in interval mode.
+                // Preserve the original deadline when a valid death event is still pending,
+                // so a fast respawn does not bypass the configured death delay.
                 if (!enabled || AutoHomeConfig.intervalModeEnabled) {
                     pendingDeathTrigger = false;
+                    deathNextAttemptAt = 0L;
                 }
                 addLog("[Info] Player respawned.");
             }
