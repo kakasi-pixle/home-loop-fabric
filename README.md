@@ -20,7 +20,7 @@ When the /home selector does not open, /t home is the only fallback. /tpa is nev
 - **Interval**: runs the selected sequence and repeats after the configured interval. The default is 7 seconds and can be changed in F7.
 
 ## Settings
-Settings are stored in \`.minecraft/config/el-eswad-client.properties\`. Existing settings are migrated and retained where possible. Automation defaults to OFF.
+Settings are stored in \`.minecraft/config/el-eswad-client.properties\`. Existing settings are migrated and retained where possible. Automation defaults to OFF. Death events are queued only when death-only automation is enabled; a pending event survives a fast respawn only while its death delay is still active.
 
 ## Build
 Java 21, Gradle 9.2, Minecraft 1.21.11, Fabric Loader, and Fabric API.

@@ -87,7 +87,9 @@ public final class HomeLoopClient implements ClientModInitializer {
             if (dead && !wasDead) {
                 wasDead = true;
                 deathTriggeredThisLife = false;
-                pendingDeathTrigger = true;
+                // Only deaths that happen while death-only automation is active
+                // should queue a sequence. This prevents stale triggers after later enabling.
+                pendingDeathTrigger = enabled && !AutoHomeConfig.intervalModeEnabled;
                 deathNextAttemptAt = now + AutoHomeConfig.deathDelayMs();
                 addLog("[Info] Death detected; trigger delay "
                         + AutoHomeConfig.deathDelaySeconds + "s.");
@@ -95,6 +97,11 @@ public final class HomeLoopClient implements ClientModInitializer {
                 wasDead = false;
                 deathTriggeredThisLife = false;
                 deathNextAttemptAt = 0L;
+                // Keep an eligible death event if its configured delay has not elapsed yet,
+                // but discard events recorded while automation was off or in interval mode.
+                if (!enabled || AutoHomeConfig.intervalModeEnabled) {
+                    pendingDeathTrigger = false;
+                }
                 addLog("[Info] Player respawned.");
             }
 
