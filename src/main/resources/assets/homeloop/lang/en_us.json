@@ -1,4 +1,4 @@
 {
-  "key.el_eswad_client.toggle": "Toggle el_eswad automation",
-  "key.el_eswad_client.settings": "Open el_eswad client settings"
+  "key.el_eswad_client.toggle": "Toggle automatic TPACCEPT",
+  "key.el_eswad_client.settings": "Open el_eswad TPACCEPT settings"
 }

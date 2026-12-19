@@ -1,8 +1,8 @@
-name: Build el_eswad client
+name: Build el_eswad TPACCEPT only
 
 on:
   push:
-    branches: [ main, home-command-separation ]
+    branches: [ tpaccept-only ]
   workflow_dispatch:
 
 jobs:
@@ -25,6 +25,6 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: el-eswad-client-1.21.11-1.9.4
-          path: build/libs/*-1.9.4.jar
+          name: el-eswad-tpaccept-1.21.11-2.0.0
+          path: build/libs/*-2.0.0.jar
           if-no-files-found: error
