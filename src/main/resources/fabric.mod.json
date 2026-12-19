@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "el_eswad_client",
-  "version": "\${version}",
+  "version": "${version}",
   "name": "el_eswad client",
   "description": "A minimal client-side mod that sends only /tpaccept on a configurable timer.",
   "authors": ["el_eswad"],

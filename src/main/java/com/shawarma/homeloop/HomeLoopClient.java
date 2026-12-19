@@ -65,7 +65,7 @@ public final class HomeLoopClient implements ClientModInitializer {
     static void setEnabled(MinecraftClient client, boolean enabled) {
         AutoHomeConfig.enabled = enabled;
         AutoHomeConfig.save();
-        nextSendAt = enabled ? 0L : 0L;
+        nextSendAt = 0L;
 
         if (client != null && client.player != null) {
             client.player.sendMessage(Text.literal(enabled
