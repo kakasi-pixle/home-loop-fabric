@@ -13,6 +13,8 @@ Client-side home, TPA, and teleport-accept automation.
 - **\`/tpa\`**: enable the option, enter a Minecraft player name in F7, and the mod sends \`/tpa <name>\`. A short configurable delay controls when it is sent in the sequence.
 - **\`/tpaccept\`**: an independent toggle repeatedly sends \`/tpaccept\` using its own configurable interval.
 
+When the /home selector does not open, /t home is the only fallback. /tpa is never treated as a replacement for /home.
+
 ## Trigger modes
 - **On death only**: runs the selected /home, /t home, and /tpa commands after death when the player connection is ready.
 - **Interval**: runs the selected sequence and repeats after the configured interval. The default is 7 seconds and can be changed in F7.

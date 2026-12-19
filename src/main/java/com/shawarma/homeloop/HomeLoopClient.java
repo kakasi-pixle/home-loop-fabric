@@ -25,7 +25,6 @@ import java.util.List;
 
 public final class HomeLoopClient implements ClientModInitializer {
     private static final int MAX_LOG_LINES = 40;
-    private static final long NEXT_COMMAND_DELAY_MS = 350L;
 
     private enum CycleState {
         IDLE,
@@ -257,8 +256,9 @@ public final class HomeLoopClient implements ClientModInitializer {
         String tpaName = validTpaPlayerName();
         if (AutoHomeConfig.sendTpaCommand && !tpaName.isEmpty()) {
             commands.add("tpa " + tpaName);
-        } else if (AutoHomeConfig.sendTpaCommand && announce) {
-            message(client, "Enter a valid player name for /tpa in F7 settings.");
+        } else if (AutoHomeConfig.sendTpaCommand) {
+            addLog("[Warn] /tpa is enabled but its player name is missing or invalid.");
+            if (announce) message(client, "Enter a valid player name for /tpa in F7 settings.");
         }
 
         if (commands.isEmpty()) {
@@ -333,27 +333,30 @@ public final class HomeLoopClient implements ClientModInitializer {
     }
 
     private static long commandDelayMs(String command) {
+        // Direct commands stay fast; only /tpa uses its own configurable send delay.
         if (command.startsWith("tpa ")) return AutoHomeConfig.tpaDelayMs();
-        return NEXT_COMMAND_DELAY_MS;
+        return 0L;
     }
 
     private static void advanceAfterNoMenuOrRetry(MinecraftClient client, long now) {
-        if (activeCommands.size() > 1) {
-            nextCommandIndex = (commandIndex + 1) % activeCommands.size();
+        // Only /t home is a valid fallback for a server where /home has no bed selector.
+        // Never mistake /tpa for another home command.
+        int townHomeIndex = activeCommands.indexOf("t home");
+        if (townHomeIndex >= 0 && townHomeIndex != commandIndex) {
+            nextCommandIndex = townHomeIndex;
             advanceCommandOnRetryTimeout = true;
             state = CycleState.WAITING_BEFORE_NEXT_COMMAND;
             stateDeadline = now + AutoHomeConfig.retryMs();
 
             if (!retryNoticeShown) {
                 retryNoticeShown = true;
-                addLog("[Retry] No selector from /" + activeCommands.get(commandIndex)
-                        + "; trying /" + activeCommands.get(nextCommandIndex) + " in "
+                addLog("[Retry] No selector from /home; trying /t home in "
                         + String.format(java.util.Locale.US, "%.1f", AutoHomeConfig.retrySeconds) + "s.");
-                message(client, "No menu. Trying the other home command in "
+                message(client, "No menu. Trying /t home in "
                         + AutoHomeConfig.retrySeconds + "s.");
             }
         } else {
-            scheduleRetry(client, "The selector menu did not open.");
+            scheduleRetry(client, "The /home selector menu did not open.");
         }
     }
 
